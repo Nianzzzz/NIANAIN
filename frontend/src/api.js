@@ -1,0 +1,399 @@
+/**
+ * NIANAIN 前端 API 调用层
+ * 支持认证和多模型选择
+ */
+
+const API_BASE_URL = 'http://127.0.0.1:8001/api/v1'
+
+// 存储 token
+let authToken = localStorage.getItem('nianain_token') || null
+
+/**
+ * 设置认证 token
+ * @param {string} token - JWT token
+ */
+export function setAuthToken(token) {
+  authToken = token
+  localStorage.setItem('nianain_token', token)
+}
+
+/**
+ * 清除认证 token
+ */
+export function clearAuthToken() {
+  authToken = null
+  localStorage.removeItem('nianain_token')
+}
+
+/**
+ * 获取当前 token
+ */
+export function getAuthToken() {
+  return authToken
+}
+
+/**
+ * 检查是否已登录
+ */
+export function isAuthenticated() {
+  return !!authToken
+}
+
+/**
+ * 获取请求 headers
+ */
+function getHeaders() {
+  const headers = {
+    'Content-Type': 'application/json'
+  }
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`
+  }
+  return headers
+}
+
+/**
+ * 处理 API 响应
+ */
+async function handleResponse(response) {
+  if (!response.ok) {
+    const error = await response.json()
+    if (response.status === 401) {
+      // Token 过期，清除并提示重新登录
+      clearAuthToken()
+      throw new Error('登录已过期，请重新登录')
+    }
+    throw new Error(error.detail || '请求失败')
+  }
+  return await response.json()
+}
+
+/**
+ * 用户注册
+ * @param {Object} data - { username, email, password, nickname }
+ */
+export async function register(data) {
+  const response = await fetch(`${API_BASE_URL}/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  })
+  const result = await handleResponse(response)
+  if (result.access_token) {
+    setAuthToken(result.access_token)
+  }
+  return result
+}
+
+/**
+ * 用户登录
+ * @param {Object} data - { username_or_email, password }
+ */
+export async function login(data) {
+  const response = await fetch(`${API_BASE_URL}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  })
+  const result = await handleResponse(response)
+  if (result.access_token) {
+    setAuthToken(result.access_token)
+  }
+  return result
+}
+
+/**
+ * 获取当前用户信息
+ */
+export async function getCurrentUser() {
+  const response = await fetch(`${API_BASE_URL}/me`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 获取可用模型列表
+ */
+export async function getAvailableModels() {
+  const response = await fetch(`${API_BASE_URL}/models`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 发送问答请求
+ * @param {string} question - 用户问题
+ * @param {string} modelName - 使用的模型名称
+ * @returns {Promise<Object>} - 后端响应
+ */
+export async function askQuestion(question, modelName = 'qwen-max') {
+  const response = await fetch(`${API_BASE_URL}/ask`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({
+      question: question,
+      model_name: modelName,
+      use_hyde: true,
+      use_rerank: true,
+      top_k: 5
+    })
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 流式问答请求（SSE）
+ * @param {string} question - 用户问题
+ * @param {string} modelName - 使用的模型名称
+ * @param {Object} callbacks - { onToken, onDone, onEnd, onError }
+ * @returns {Promise<void>}
+ */
+export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = true, callbacks = {}) {
+  const { onToken, onDone, onEnd, onError } = callbacks
+
+  const response = await fetch(`${API_BASE_URL}/ask/stream`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({
+      question,
+      model_name: modelName,
+      use_hyde: true,
+      use_rerank: true,
+      top_k: 5,
+      web_search: webSearch,
+      kb_enabled: kbEnabled
+    })
+  })
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    if (response.status === 401) {
+      clearAuthToken()
+      throw new Error('登录已过期，请重新登录')
+    }
+    throw new Error(error.detail || '请求失败')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+
+    for (const line of lines) {
+      if (line.startsWith('data: ')) {
+        try {
+          const data = JSON.parse(line.slice(6))
+          switch (data.type) {
+            case 'done':
+              onDone?.(data)
+              break
+            case 'token':
+              onToken?.(data)
+              break
+            case 'end':
+              onEnd?.(data)
+              break
+            case 'error':
+              onError?.(data)
+              break
+          }
+        } catch {
+          // skip malformed JSON lines
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 健康检查
+ */
+export async function healthCheck() {
+  const response = await fetch(`${API_BASE_URL}/health`)
+  return handleResponse(response)
+}
+
+// ============================================================
+//  知识库管理 API
+// ============================================================
+
+/**
+ * 上传文档到知识库
+ * @param {File} file
+ */
+export async function uploadDocument(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const headers = {}
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`
+  }
+  const response = await fetch(`${API_BASE_URL}/documents/upload`, {
+    method: 'POST',
+    headers,
+    body: formData
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 获取文档列表
+ */
+export async function listDocuments() {
+  const response = await fetch(`${API_BASE_URL}/documents`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 删除文档
+ * @param {string} docId
+ */
+export async function deleteDocument(docId) {
+  const response = await fetch(`${API_BASE_URL}/documents/${docId}`, {
+    method: 'DELETE',
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 获取文档切块详情
+ * @param {string} docId
+ */
+export async function getDocumentChunks(docId) {
+  const response = await fetch(`${API_BASE_URL}/documents/${docId}/chunks`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+// ============================================================
+//  对话历史持久化（localStorage，按用户ID隔离）
+// ============================================================
+
+const MAX_SESSIONS = 50
+const MAX_MESSAGES_PER_SESSION = 100
+
+function getStorageKey(userId) {
+  return `nianain_history_${userId}`
+}
+
+/**
+ * 保存对话历史到 localStorage
+ * @param {number|string} userId
+ * @param {Array} sessions
+ * @param {Object} messages - { [sessionId]: messageArray }
+ */
+export function saveChatHistory(userId, sessions, messages) {
+  try {
+    // 限制会话数量
+    const trimmed = sessions.slice(0, MAX_SESSIONS)
+    // 限制每会话消息数量
+    const trimmedMessages = {}
+    for (const s of trimmed) {
+      const msgs = messages[s.id] || []
+      trimmedMessages[s.id] = msgs.slice(-MAX_MESSAGES_PER_SESSION)
+    }
+    const payload = { sessions: trimmed, messages: trimmedMessages, updatedAt: Date.now() }
+    localStorage.setItem(getStorageKey(userId), JSON.stringify(payload))
+  } catch (e) {
+    console.warn('保存历史记录失败:', e)
+  }
+}
+
+/**
+ * 从 localStorage 加载对话历史
+ * @param {number|string} userId
+ * @returns {{ sessions: Array, messages: Object }}
+ */
+export function loadChatHistory(userId) {
+  try {
+    const raw = localStorage.getItem(getStorageKey(userId))
+    if (!raw) return { sessions: [], messages: {} }
+    const parsed = JSON.parse(raw)
+    return {
+      sessions: parsed.sessions || [],
+      messages: parsed.messages || {}
+    }
+  } catch (e) {
+    console.warn('加载历史记录失败:', e)
+    return { sessions: [], messages: {} }
+  }
+}
+
+// ============================================================
+//  笔记管理 API
+// ============================================================
+
+export async function createNote(data) {
+  const response = await fetch(`${API_BASE_URL}/notes`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(data)
+  })
+  return handleResponse(response)
+}
+
+export async function listNotes() {
+  const response = await fetch(`${API_BASE_URL}/notes`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+export async function deleteNote(noteId) {
+  const response = await fetch(`${API_BASE_URL}/notes/${noteId}`, {
+    method: 'DELETE',
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+export async function updateNote(noteId, data) {
+  const response = await fetch(`${API_BASE_URL}/notes/${noteId}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data)
+  })
+  return handleResponse(response)
+}
+
+export async function importNoteToKb(noteId) {
+  const response = await fetch(`${API_BASE_URL}/notes/${noteId}/to-kb`, {
+    method: 'POST',
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 清除指定用户的对话历史
+ */
+export function clearChatHistory(userId) {
+  localStorage.removeItem(getStorageKey(userId))
+}
+
+/**
+ * 获取当前用户ID（从 token 中解析）
+ */
+export function getUserIdFromToken() {
+  const token = getAuthToken()
+  if (!token) return null
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1]))
+    return payload.sub
+  } catch {
+    return null
+  }
+}

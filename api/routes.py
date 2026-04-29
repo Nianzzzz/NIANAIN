@@ -1,0 +1,551 @@
+"""
+NIANAIN API 路由
+提供 /ask 接口（支持模型选择）、用户认证接口
+"""
+import json
+import time
+from typing import Optional, List
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi.responses import StreamingResponse
+from database.models import User
+from api.auth import AuthService, get_current_user
+from rag.llm_factory import get_available_models as get_llm_models
+from rag.router import get_intent_router
+from rag.retriever import RAGRetriever
+from rag.llm_factory import get_llm_factory, LLMResponse
+
+
+# ==================== 请求/响应模型 ====================
+
+class AskRequest(BaseModel):
+    """问答请求"""
+    question: str = Field(..., min_length=1, max_length=1024, description="用户问题")
+    model_name: Optional[str] = Field(default="qwen-max", description="使用的模型名称")
+    use_hyde: bool = Field(default=True, description="是否启用 HyDE 改写")
+    use_rerank: bool = Field(default=True, description="是否启用重排序")
+    top_k: int = Field(default=5, ge=1, le=20, description="召回数量")
+    web_search: bool = Field(default=False, description="是否启用联网搜索")
+    kb_enabled: bool = Field(default=True, description="是否启用知识库检索")
+
+
+class AskResponse(BaseModel):
+    """问答响应"""
+    question: str = Field(..., description="原始问题")
+    rewritten_query: Optional[str] = Field(None, description="改写后的问题")
+    answer: str = Field(..., description="答案")
+    reasoning_content: Optional[str] = Field(None, description="推理过程（思考模型）")
+    sources: List[dict] = Field(default_factory=list, description="来源文档")
+    cache_hit: bool = Field(default=False, description="是否命中缓存")
+    faq_hit: bool = Field(default=False, description="是否命中 FAQ")
+    intent: str = Field(default="rag", description="意图分类：chat|faq|rag")
+    model_used: str = Field(default="", description="实际使用的模型")
+    tokens_used: int = Field(default=0, description="消耗的 token 数")
+    retrieval_time_ms: float = Field(..., description="检索耗时（毫秒）")
+
+
+class RegisterRequest(BaseModel):
+    """注册请求"""
+    username: str = Field(..., min_length=3, max_length=32, description="用户名")
+    email: str = Field(..., description="邮箱")
+    password: str = Field(..., min_length=6, max_length=128, description="密码")
+    nickname: Optional[str] = Field(default=None, description="昵称")
+
+
+class LoginRequest(BaseModel):
+    """登录请求"""
+    username_or_email: str = Field(..., description="用户名或邮箱")
+    password: str = Field(..., description="密码")
+
+
+class AuthResponse(BaseModel):
+    """认证响应"""
+    user: dict
+    access_token: str
+    token_type: str = "bearer"
+
+
+class HealthResponse(BaseModel):
+    """健康检查响应"""
+    status: str
+    version: str
+    services: dict
+    available_models: dict
+
+
+class ModelsResponse(BaseModel):
+    """可用模型列表响应"""
+    models: dict
+
+
+# ==================== 路由实例 ====================
+
+router = APIRouter()
+
+# ==================== RAG 模块单例 ====================
+_intent_router = None
+_retriever = None
+_llm_factory = None
+
+
+def get_intent_router_singleton():
+    """获取意图路由器单例"""
+    global _intent_router
+    if _intent_router is None:
+        from rag.router import IntentRouter
+        _intent_router = IntentRouter()
+    return _intent_router
+
+
+def get_retriever_singleton():
+    """获取检索器单例"""
+    global _retriever
+    if _retriever is None:
+        _retriever = RAGRetriever(use_hyde=True, use_rerank=True)
+    return _retriever
+
+
+def get_llm_factory_singleton():
+    """获取 LLM 工厂单例"""
+    global _llm_factory
+    if _llm_factory is None:
+        _llm_factory = get_llm_factory()
+    return _llm_factory
+
+
+# ==================== 三级防线核心逻辑 ====================
+
+async def three_tier_defense(
+    query: str,
+    model_name: str = "qwen-max",
+    use_hyde: bool = True,
+    use_rerank: bool = True,
+    top_k: int = 5,
+    web_search: bool = False
+):
+    """
+    三级防线检索链路（支持模型选择）
+    - 第一级：Redis 缓存
+    - 第二级：MySQL/BM25 FAQ 库
+    - 第三级：深度 RAG 检索链路（使用指定模型生成）
+    """
+    import logging
+    from database.redis_client import get_redis_client
+    from database.mysql_client import get_mysql_client
+
+    logger = logging.getLogger(__name__)
+    start_time = time.time()
+    cache_hit = False
+    faq_hit = False
+    rewritten_query = None
+    sources = []
+
+    # ========== 第一级：Redis 缓存 ==========
+    try:
+        redis_client = get_redis_client()
+        cached_result = redis_client.get_cached_answer(query)
+
+        if cached_result:
+            cache_hit = True
+            retrieval_time = (time.time() - start_time) * 1000
+            if isinstance(cached_result, str):
+                cached_data = json.loads(cached_result)
+            else:
+                cached_data = cached_result
+            return {
+                "answer": cached_data.get("answer", ""),
+                "reasoning_content": None,
+                "sources": cached_data.get("sources", []),
+                "cache_hit": True,
+                "faq_hit": False,
+                "retrieval_time_ms": retrieval_time,
+                "rewritten_query": None,
+                "model_used": "cache",
+                "tokens_used": 0
+            }
+    except Exception as e:
+        logger.warning(f"Redis 缓存查询失败: {e}")
+
+    # ========== 第二级：MySQL FAQ 库 ==========
+    try:
+        mysql_client = get_mysql_client()
+        faq_result = mysql_client.find_faq_by_exact_match(query)
+
+        if faq_result:
+            faq_hit = True
+            retrieval_time = (time.time() - start_time) * 1000
+
+            # 缓存 FAQ 结果
+            try:
+                redis_client.cache_answer(
+                    query,
+                    {"answer": faq_result["answer"], "sources": [{"type": "faq", "id": faq_result["id"]}]}
+                )
+            except:
+                pass
+
+            return {
+                "answer": faq_result["answer"],
+                "reasoning_content": None,
+                "sources": [{"type": "faq", "id": faq_result["id"], "question": faq_result["question"]}],
+                "cache_hit": False,
+                "faq_hit": True,
+                "retrieval_time_ms": retrieval_time,
+                "rewritten_query": None,
+                "model_used": "faq",
+                "tokens_used": 0
+            }
+    except Exception as e:
+        logger.warning(f"MySQL FAQ 查询失败: {e}")
+
+    # ========== 第三级：深度 RAG 检索 ==========
+    try:
+        retriever = get_retriever_singleton()
+        llm_factory = get_llm_factory_singleton()
+
+        # 1. 检索相关文档
+        rewritten_query, retrieved_docs = retriever.retrieve(query=query)
+
+        # 2. 联网搜索：开启时与RAG结果合并，检索为空时强制兜底
+        if web_search or not retrieved_docs:
+            from rag.web_search import tavily_search, format_search_results_as_docs
+            web_results = await tavily_search(query)
+            if web_results:
+                web_docs = format_search_results_as_docs(web_results)
+                retrieved_docs = retrieved_docs + web_docs
+                if not retrieved_docs:
+                    logger.info(f"RAG 无结果，联网搜索返回 {len(web_results)} 条")
+                else:
+                    logger.info(f"RAG + 联网搜索合并：{len(retrieved_docs)} 条")
+
+        # 2. 使用指定模型生成答案
+        llm_response: LLMResponse = await llm_factory.generate(
+            model_name=model_name,
+            query=query,
+            context_docs=retrieved_docs
+        )
+
+        # 3. 构建来源列表（含溯源字段）
+        sources = []
+        for doc in retrieved_docs:
+            metadata = doc.get("metadata", {})
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except:
+                    metadata = {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+
+            sources.append({
+                "type": "rag",
+                "chunk_text": doc.get("chunk_text", "")[:300],
+                "parent_text": doc.get("parent_text", "")[:300],
+                "source": metadata.get("source", "unknown"),
+                "file_name": metadata.get("file_name", ""),
+                "file_path": metadata.get("file_path", ""),
+                "doc_id": doc.get("doc_id", None),
+                "score": doc.get("rerank_score", doc.get("score", 0))
+            })
+
+        retrieval_time = (time.time() - start_time) * 1000
+
+        return {
+            "answer": llm_response.content,
+            "reasoning_content": llm_response.reasoning_content,
+            "sources": sources,
+            "retrieved_docs": retrieved_docs,
+            "cache_hit": cache_hit,
+            "faq_hit": faq_hit,
+            "retrieval_time_ms": retrieval_time,
+            "rewritten_query": rewritten_query,
+            "model_used": llm_response.model or model_name,
+            "tokens_used": llm_response.tokens_used
+        }
+
+    except Exception as e:
+        logger.error(f"RAG 检索失败: {e}")
+        retrieval_time = (time.time() - start_time) * 1000
+        return {
+            "answer": f"RAG 检索出错: {str(e)}",
+            "reasoning_content": None,
+            "sources": [],
+            "retrieved_docs": [],
+            "cache_hit": cache_hit,
+            "faq_hit": faq_hit,
+            "retrieval_time_ms": retrieval_time,
+            "rewritten_query": None,
+            "model_used": model_name,
+            "tokens_used": 0
+        }
+
+
+# ==================== API 路由 ====================
+
+@router.post("/register", response_model=AuthResponse)
+async def register(request: RegisterRequest):
+    """用户注册"""
+    return AuthService.register(
+        username=request.username,
+        email=request.email,
+        password=request.password,
+        nickname=request.nickname
+    )
+
+
+@router.post("/login", response_model=AuthResponse)
+async def login(request: LoginRequest):
+    """用户登录"""
+    return AuthService.login(
+        username_or_email=request.username_or_email,
+        password=request.password
+    )
+
+
+@router.get("/me")
+async def get_me(current_user: User = Depends(get_current_user)):
+    """获取当前用户信息"""
+    return {
+        "id": current_user.id,
+        "username": current_user.username,
+        "email": current_user.email,
+        "nickname": current_user.nickname,
+        "avatar_url": current_user.avatar_url,
+        "role": current_user.role.value,
+        "is_active": current_user.is_active
+    }
+
+
+@router.post("/ask", response_model=AskResponse)
+async def ask_question(
+    request: AskRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """
+    问答接口（需要登录）
+    实现三级防线检索：Redis -> MySQL FAQ -> 深度 RAG
+    """
+    try:
+        question = request.question.strip()
+
+        # NVIDIA 模型或 KB 关闭时强制使用对话模式
+        from rag.llm_factory import LLMFactory
+        is_nvidia = LLMFactory.is_nvidia_model(request.model_name or "")
+
+        # 意图识别
+        intent_router = get_intent_router_singleton()
+        intent = intent_router.predict_intent(request.question)
+
+        # NVIDIA 模型或 KB 关闭时强制走 chat 链路
+        if is_nvidia or not request.kb_enabled:
+            intent = "chat"
+
+        # KB 开启时强制走 RAG 检索
+        if request.kb_enabled and intent == "chat":
+            intent = "rag"
+
+        # 处理不同意图
+        if intent == "chat":
+            # 纯对话：直接用 LLM（可选联网搜索）
+            start_time = time.time()
+
+            context_docs = []
+            if request.web_search:
+                from rag.web_search import tavily_search, format_search_results_as_docs
+                web_results = await tavily_search(request.question)
+                if web_results:
+                    context_docs = format_search_results_as_docs(web_results)
+
+            llm_factory = get_llm_factory_singleton()
+            system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。"
+
+            llm_response = await llm_factory.generate(
+                model_name=request.model_name or "qwen-max",
+                query=request.question,
+                context_docs=context_docs,
+                system_prompt=system_prompt
+            )
+
+            answer = llm_response.content
+            if is_nvidia:
+                answer = "> ⚠️ NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索。每分钟最多 5 次调用。\n\n" + answer
+
+            return AskResponse(
+                question=request.question,
+                rewritten_query=None,
+                answer=answer,
+                reasoning_content=llm_response.reasoning_content,
+                sources=[],
+                cache_hit=False,
+                faq_hit=False,
+                intent=intent,
+                model_used=llm_response.model or request.model_name,
+                tokens_used=llm_response.tokens_used,
+                retrieval_time_ms=(time.time() - start_time) * 1000
+            )
+        else:
+            # RAG/FAQ 检索 + 可选联网搜索合并
+            result = await three_tier_defense(
+                query=request.question,
+                model_name=request.model_name or "qwen-max",
+                use_hyde=request.use_hyde,
+                use_rerank=request.use_rerank,
+                top_k=request.top_k,
+                web_search=request.web_search
+            )
+
+            return AskResponse(
+                question=request.question,
+                rewritten_query=result.get("rewritten_query"),
+                answer=result["answer"],
+                reasoning_content=result.get("reasoning_content"),
+                sources=result.get("sources", []),
+                cache_hit=result["cache_hit"],
+                faq_hit=result["faq_hit"],
+                intent=intent,
+                model_used=result["model_used"],
+                tokens_used=result["tokens_used"],
+                retrieval_time_ms=result["retrieval_time_ms"]
+            )
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"问答服务错误: {str(e)}"
+        )
+
+
+@router.post("/ask/stream")
+async def ask_question_stream(
+    request: AskRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """
+    流式问答接口（SSE）
+    逐 token 返回生成内容
+    """
+    import asyncio
+
+    async def event_generator():
+        question = request.question.strip()
+
+        try:
+            # NVIDIA 模型或 KB 关闭时强制使用对话模式
+            from rag.llm_factory import LLMFactory
+            is_nvidia = LLMFactory.is_nvidia_model(request.model_name or "")
+
+            # 意图识别
+            intent_router = get_intent_router_singleton()
+            intent = intent_router.predict_intent(request.question)
+
+            if is_nvidia or not request.kb_enabled:
+                intent = "chat"
+
+            # KB 开启时强制走 RAG 检索
+            if request.kb_enabled and intent == "chat":
+                intent = "rag"
+
+            # 发送意图
+            yield f"data: {json.dumps({'type': 'done', 'intent': intent})}\n\n"
+
+            if intent == "chat":
+                llm_factory = get_llm_factory_singleton()
+                system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。如果获取到联网搜索结果，请基于搜索结果简洁回答。"
+
+                # NVIDIA 模型：流式输出提醒信息
+                if is_nvidia:
+                    warning = "> ⚠️ NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索。每分钟最多 5 次调用。\n\n"
+                    for i, char in enumerate(warning):
+                        yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
+
+                # 联网搜索
+                context_docs = []
+                if request.web_search:
+                    from rag.web_search import tavily_search, format_search_results_as_docs
+                    web_results = await tavily_search(request.question)
+                    if web_results:
+                        context_docs = format_search_results_as_docs(web_results)
+
+                idx = 0
+                async for chunk in llm_factory.generate_stream(
+                    model_name=request.model_name or "qwen-max",
+                    query=request.question,
+                    context_docs=context_docs,
+                    system_prompt=system_prompt
+                ):
+                    yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
+                    idx += 1
+
+                yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
+            else:
+                # RAG 检索 + 流式生成
+                result = await three_tier_defense(
+                    query=request.question,
+                    model_name=request.model_name or "qwen-max",
+                    use_hyde=request.use_hyde,
+                    use_rerank=request.use_rerank,
+                    top_k=request.top_k,
+                    web_search=request.web_search
+                )
+
+                # 发送检索信息
+                yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': result.get('sources', []), 'cache_hit': result['cache_hit'], 'faq_hit': result['faq_hit']})}\n\n"
+
+                # 如果缓存命中或FAQ命中，直接返回答案
+                if result['cache_hit'] or result['faq_hit']:
+                    answer = result['answer']
+                    for i, char in enumerate(answer):
+                        yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
+                        await asyncio.sleep(0.01)
+                    yield f"data: {json.dumps({'type': 'end', 'model_used': result.get('model_used', 'rule')})}\n\n"
+                else:
+                    # 深度 RAG：真实流式生成
+                    llm_factory = get_llm_factory_singleton()
+
+                    # 从 result 获取检索到的文档
+                    retrieved_docs = result.get("retrieved_docs", [])
+                    yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': result.get('sources', []), 'cache_hit': False, 'faq_hit': False})}\n\n"
+
+                    idx = 0
+                    async for chunk in llm_factory.generate_stream(
+                        model_name=request.model_name or "qwen-max",
+                        query=request.question,
+                        context_docs=retrieved_docs
+                    ):
+                        yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
+                        idx += 1
+                    yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
+
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
+@router.get("/models", response_model=ModelsResponse)
+async def get_available_models():
+    """获取可用模型列表"""
+    return {"models": get_llm_models()}
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health_check():
+    """健康检查接口"""
+    return HealthResponse(
+        status="ok",
+        version="2.0.0",
+        services={
+            "redis": "ok",
+            "mysql": "ok",
+            "milvus": "ok"
+        },
+        available_models=get_llm_models()
+    )
