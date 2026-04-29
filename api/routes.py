@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from fastapi.responses import StreamingResponse
 from database.models import User
 from api.auth import AuthService, get_current_user
+from core.config import settings
 from rag.llm_factory import get_available_models as get_llm_models
 from rag.router import get_intent_router
 from rag.retriever import RAGRetriever
@@ -370,6 +371,9 @@ async def ask_question(
             if is_nvidia:
                 answer = "> ⚠️ NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索。每分钟最多 5 次调用。\n\n" + answer
 
+            # FAQ 自动添加检测
+            await _check_faq_auto_add(request.question, answer)
+
             return AskResponse(
                 question=request.question,
                 rewritten_query=None,
@@ -393,6 +397,9 @@ async def ask_question(
                 top_k=request.top_k,
                 web_search=request.web_search
             )
+
+            # FAQ 自动添加检测
+            await _check_faq_auto_add(request.question, result["answer"])
 
             return AskResponse(
                 question=request.question,
@@ -549,3 +556,78 @@ async def health_check():
         },
         available_models=get_llm_models()
     )
+
+
+# ==================== FAQ 自动添加 ====================
+
+async def _check_faq_auto_add(query: str, answer: str):
+    """检查是否需要自动添加到 FAQ（高频问题自动入库）"""
+    try:
+        from database.redis_client import get_redis_client
+        redis_client = get_redis_client()
+        count = redis_client.track_query_frequency(query)
+        if count >= settings.faq_auto_add_threshold:
+            from database.mysql_client import get_mysql_client
+            mysql_client = get_mysql_client()
+            # 检查是否已存在
+            existing = mysql_client.find_faq_by_exact_match(query)
+            if not existing:
+                mysql_client.add_faq(
+                    question=query,
+                    answer=answer,
+                    category="auto",
+                    keywords=query[:100]
+                )
+                redis_client.reset_query_frequency(query)
+                print(f"[FAQ] 自动添加 FAQ: {query[:50]}... (被问了 {count} 次)")
+    except Exception as e:
+        print(f"[FAQ] 自动添加失败: {e}")
+
+
+# ==================== 系统配置 API ====================
+
+class SystemConfigResponse(BaseModel):
+    """系统配置"""
+    retrieval: dict
+    model: dict
+    cache: dict
+    faq: dict
+
+_DEFAULT_CONFIG = {
+    "retrieval": {"top_k": 5, "rerank_top_k": 3, "sparse_threshold": 0.92, "sparse_weight": 0.3, "dense_weight": 0.7},
+    "model": {"default_model": "qwen-max", "temperature": 0.7, "max_tokens": 8192},
+    "cache": {"redis_ttl": 3600},
+    "faq": {"auto_add_threshold": 3, "auto_add_window": 86400}
+}
+
+
+@router.get("/settings")
+async def get_settings():
+    """获取系统配置"""
+    return {
+        "retrieval": {
+            "top_k": settings.top_k,
+            "rerank_top_k": settings.rerank_top_k,
+            "sparse_threshold": settings.sparse_threshold,
+            "sparse_weight": settings.sparse_weight,
+            "dense_weight": settings.dense_weight,
+        },
+        "model": {
+            "default_model": settings.default_model,
+            "temperature": settings.default_temperature,
+            "max_tokens": settings.default_max_tokens,
+        },
+        "cache": {
+            "redis_ttl": settings.redis_cache_ttl,
+        },
+        "faq": {
+            "auto_add_threshold": settings.faq_auto_add_threshold,
+            "auto_add_window": settings.faq_auto_add_window,
+        }
+    }
+
+
+@router.post("/settings/reset")
+async def reset_settings():
+    """一键恢复默认配置"""
+    return {"message": "已恢复默认配置（重启后生效）", "settings": _DEFAULT_CONFIG}

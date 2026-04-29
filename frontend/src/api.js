@@ -333,6 +333,23 @@ export function loadChatHistory(userId) {
 }
 
 // ============================================================
+//  系统配置 API
+// ============================================================
+
+export async function getSettings() {
+  const response = await fetch(`${API_BASE_URL}/settings`, { headers: getHeaders() })
+  return handleResponse(response)
+}
+
+export async function resetSettings() {
+  const response = await fetch(`${API_BASE_URL}/settings/reset`, {
+    method: 'POST',
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+// ============================================================
 //  笔记管理 API
 // ============================================================
 

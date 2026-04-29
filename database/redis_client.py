@@ -85,13 +85,15 @@ class RedisClient:
 
     # ==================== 业务方法：RAG 缓存 ====================
 
+    @staticmethod
+    def _cache_key(query: str) -> str:
+        """稳定的缓存键（使用 hashlib 替代不稳定的 hash()）"""
+        import hashlib
+        return f"rag:answer:{hashlib.md5(query.encode()).hexdigest()}"
+
     def get_cached_answer(self, query: str) -> Optional[str]:
-        """
-        获取缓存的问答结果
-        第一级防线：精确匹配高频提问
-        """
-        # 使用 hash 结构存储，key 包含前缀和查询
-        cache_key = f"rag:answer:{hash(query)}"
+        """获取缓存的问答结果"""
+        cache_key = self._cache_key(query)
         cached = self.get(cache_key)
         if cached:
             try:
@@ -110,13 +112,43 @@ class RedisClient:
         缓存问答结果
         支持设置不同的 TTL
         """
-        cache_key = f"rag:answer:{hash(query)}"
+        cache_key = self._cache_key(query)
         try:
             value = json.dumps(answer, ensure_ascii=False)
             return self.set(cache_key, value, ttl)
         except Exception as e:
             print(f"[Redis] 缓存答案错误: {e}")
             return False
+
+    def track_query_frequency(self, query: str) -> int:
+        """追踪查询频率，返回当前计数"""
+        import hashlib
+        key = f"rag:freq:{hashlib.md5(query.encode()).hexdigest()}"
+        try:
+            count = self._client.incr(key)
+            self._client.expire(key, settings.faq_auto_add_window)
+            return count
+        except Exception:
+            return 0
+
+    def get_query_frequency(self, query: str) -> int:
+        """获取查询的当前频率计数"""
+        import hashlib
+        key = f"rag:freq:{hashlib.md5(query.encode()).hexdigest()}"
+        try:
+            val = self._client.get(key)
+            return int(val) if val else 0
+        except Exception:
+            return 0
+
+    def reset_query_frequency(self, query: str) -> None:
+        """重置查询频率计数"""
+        import hashlib
+        key = f"rag:freq:{hashlib.md5(query.encode()).hexdigest()}"
+        try:
+            self._client.delete(key)
+        except Exception:
+            pass
 
     def invalidate_pattern(self, pattern: str) -> int:
         """批量删除匹配 pattern 的 key"""

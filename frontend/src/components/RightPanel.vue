@@ -147,13 +147,21 @@
           </div>
         </div>
 
-        <!-- 模型 -->
+        <!-- 默认模型（可折叠） -->
         <div class="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
-          <h3 class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">默认模型</h3>
+          <button @click="showDefaultModel = !showDefaultModel" class="w-full flex items-center justify-between text-xs font-medium text-zinc-500 uppercase tracking-wider hover:text-zinc-300 transition-colors">
+    <span>默认模型</span>
+    <ChevronRight class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-90': showDefaultModel }" />
+  </button>
+  <div v-if="showDefaultModel" class="mt-4">
           <div v-if="modelLoading" class="text-sm text-zinc-500">加载模型列表...</div>
           <div v-else class="space-y-3 max-h-64 overflow-y-auto">
             <div v-for="(models, provider) in availableModels" :key="provider">
-              <p class="text-xs text-zinc-400 dark:text-zinc-600 mb-1.5 px-1">{{ provider }}</p>
+              <button @click="expandedProviders[provider] = !expandedProviders[provider]" class="w-full flex items-center justify-between text-xs text-zinc-400 dark:text-zinc-600 mb-1.5 px-1 hover:text-zinc-300">
+          <span>{{ provider }}</span>
+          <ChevronRight class="w-3 h-3 transition-transform" :class="{ 'rotate-90': expandedProviders[provider] }" />
+        </button>
+        <div v-if="expandedProviders[provider]" class="ml-2">
               <button
                 v-for="m in models"
                 :key="m"
@@ -169,6 +177,72 @@
                 </div>
               </button>
             </div>
+          </div>
+        </div>
+</div>
+</div>
+
+        <!-- 高级设置（可折叠） -->
+        <div class="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+          <button @click="showAdvanced = !showAdvanced" class="w-full flex items-center justify-between text-xs font-medium text-zinc-500 uppercase tracking-wider hover:text-zinc-300 transition-colors">
+            <span>高级设置</span>
+            <ChevronRight class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-90': showAdvanced }" />
+          </button>
+          <div v-if="showAdvanced" class="mt-4 space-y-4">
+            <!-- 检索参数 -->
+            <div>
+              <h4 class="text-xs text-zinc-500 mb-2">检索参数</h4>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[10px] text-zinc-500">Top-K 召回数</label>
+                  <input v-model.number="cfgRetrieval.top_k" type="number" min="1" max="20" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+                <div>
+                  <label class="text-[10px] text-zinc-500">Rerank Top-K</label>
+                  <input v-model.number="cfgRetrieval.rerank_top_k" type="number" min="1" max="10" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+                <div>
+                  <label class="text-[10px] text-zinc-500">BM25 阈值</label>
+                  <input v-model.number="cfgRetrieval.sparse_threshold" type="number" min="0.5" max="1" step="0.01" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+                <div>
+                  <label class="text-[10px] text-zinc-500">稀疏权重</label>
+                  <input v-model.number="cfgRetrieval.sparse_weight" type="number" min="0" max="1" step="0.05" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+              </div>
+            </div>
+            <!-- 模型参数 -->
+            <div>
+              <h4 class="text-xs text-zinc-500 mb-2">模型参数</h4>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[10px] text-zinc-500">Temperature</label>
+                  <input v-model.number="cfgModel.temperature" type="number" min="0" max="2" step="0.05" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+                <div>
+                  <label class="text-[10px] text-zinc-500">Max Tokens</label>
+                  <input v-model.number="cfgModel.max_tokens" type="number" min="512" max="16384" step="512" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+              </div>
+            </div>
+            <!-- 缓存策略 -->
+            <div>
+              <h4 class="text-xs text-zinc-500 mb-2">缓存策略</h4>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[10px] text-zinc-500">Redis TTL (秒)</label>
+                  <input v-model.number="cfgCache.redis_ttl" type="number" min="60" max="86400" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+                <div>
+                  <label class="text-[10px] text-zinc-500">FAQ 自动添加(次)</label>
+                  <input v-model.number="cfgFaq.auto_add_threshold" type="number" min="1" max="20" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                </div>
+              </div>
+            </div>
+            <!-- 一键恢复默认 -->
+            <button @click="handleResetSettings" class="w-full py-2 text-xs font-medium text-red-500 border border-red-500/30 rounded-lg hover:bg-red-500/10 transition-colors">
+              一键恢复默认配置
+            </button>
           </div>
         </div>
 
@@ -200,9 +274,9 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted } from 'vue'
 import { X, Upload, FileText, Trash2, ChevronRight, Check, LogOut, Sun, Moon, Monitor, Database, Settings, Loader2, CheckCircle, XCircle } from 'lucide-vue-next'
-import { getAvailableModels, listDocuments, getDocumentChunks, deleteDocument, uploadDocument } from '../api'
+import { getAvailableModels, listDocuments, getDocumentChunks, deleteDocument, uploadDocument, getSettings, resetSettings } from '../api'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -313,6 +387,39 @@ function formatDocTime(t) {
   return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`
 }
 
+// 默认模型
+const showDefaultModel = ref(false)
+const expandedProviders = reactive({})
+// 高级设置
+const showAdvanced = ref(false)
+const cfgRetrieval = reactive({ top_k: 5, rerank_top_k: 3, sparse_threshold: 0.92, sparse_weight: 0.3, dense_weight: 0.7 })
+const cfgModel = reactive({ default_model: 'qwen-max', temperature: 0.7, max_tokens: 8192 })
+const cfgCache = reactive({ redis_ttl: 3600 })
+const cfgFaq = reactive({ auto_add_threshold: 3, auto_add_window: 86400 })
+
+async function loadSettings() {
+  try {
+    const s = await getSettings()
+    Object.assign(cfgRetrieval, s.retrieval)
+    Object.assign(cfgModel, s.model)
+    Object.assign(cfgCache, s.cache)
+    Object.assign(cfgFaq, s.faq)
+  } catch {}
+}
+
+async function handleResetSettings() {
+  if (!confirm('确认恢复所有检索/模型/缓存配置为默认值？')) return
+  try {
+    const s = await resetSettings()
+    if (s.settings) {
+      Object.assign(cfgRetrieval, s.settings.retrieval)
+      Object.assign(cfgModel, s.settings.model)
+      Object.assign(cfgCache, s.settings.cache)
+      Object.assign(cfgFaq, s.settings.faq)
+    }
+  } catch {}
+}
+
 // 模型列表
 const availableModels = ref({})
 const modelLoading = ref(true)
@@ -366,7 +473,7 @@ function handleLogoutClick() {
 watch(() => props.visible, (val) => {
   if (val) {
     loadDocs()
-    if (props.activeTab === 'settings') loadModels()
+    if (props.activeTab === 'settings') { loadModels(); loadSettings() }
   } else {
     logoutConfirm.value = false
   }

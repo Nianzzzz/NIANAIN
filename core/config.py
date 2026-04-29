@@ -113,6 +113,21 @@ class Settings(BaseSettings):
     parent_chunk_size: int = Field(default=2048, description="父块大小（字符）")
     chunk_overlap: int = Field(default=150, description="块重叠大小（字符）")
 
+    # ==================== 混合检索配置 ====================
+    sparse_weight: float = Field(default=0.3, description="稀疏向量权重")
+    dense_weight: float = Field(default=0.7, description="稠密向量权重")
+    sparse_threshold: float = Field(default=0.92, description="稀疏检索分数阈值")
+    hybrid_fusion: str = Field(default="weighted_sum", description="混合融合方法")
+
+    # ==================== 缓存与 FAQ 配置 ====================
+    faq_auto_add_threshold: int = Field(default=3, description="FAQ 自动添加触发次数")
+    faq_auto_add_window: int = Field(default=86400, description="FAQ 统计窗口（秒）")
+
+    # ==================== 模型默认参数 ====================
+    default_model: str = Field(default="qwen-max", description="默认模型")
+    default_temperature: float = Field(default=0.7, description="默认温度")
+    default_max_tokens: int = Field(default=8192, description="默认最大 token 数")
+
 
 class Config:
     env_file = ".env"

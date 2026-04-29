@@ -66,15 +66,33 @@ class MultiVectorRetriever:
         self,
         collection_name: str = None,
         top_k: int = None,
-        sparse_weight: float = 0.3,
-        dense_weight: float = 0.7
+        sparse_weight: float = None,
+        dense_weight: float = None
     ):
         self.collection_name = collection_name or settings.milvus_collection
         self.top_k = top_k or settings.top_k
-        self.sparse_weight = sparse_weight
-        self.dense_weight = dense_weight
+        self.sparse_weight = sparse_weight or settings.sparse_weight
+        self.dense_weight = dense_weight or settings.dense_weight
+        self.sparse_threshold = settings.sparse_threshold
         self.milvus_client = get_milvus_client()
         self.hyde_rewriter = HyDERewriter()
+        self._sparse_model = None
+
+    @property
+    def sparse_model(self):
+        """懒加载 BGE-M3 稀疏模型"""
+        if self._sparse_model is None:
+            try:
+                from sentence_transformers import SentenceTransformer
+                print(f"[MultiVectorRetriever] 加载 BGE-M3 稀疏模型: {settings.embedding_model_path}")
+                self._sparse_model = SentenceTransformer(
+                    settings.embedding_model_path,
+                    device=settings.embedding_device
+                )
+                print("[MultiVectorRetriever] BGE-M3 稀疏模型加载成功")
+            except Exception as e:
+                print(f"[MultiVectorRetriever] 稀疏模型加载失败: {e}")
+        return self._sparse_model
 
     def retrieve(
         self,
@@ -82,20 +100,20 @@ class MultiVectorRetriever:
         use_hyde: bool = True,
         use_rerank: bool = True
     ) -> List[Dict[str, Any]]:
-        """执行多路召回"""
+        """执行混合多路召回（稠密 + BGE-M3 稀疏）"""
         # 1. Query 预处理
         if use_hyde:
             rewritten_query = self.hyde_rewrite(query)
         else:
             rewritten_query = query
 
-        # 2. 稠密向量召回
+        # 2. 稠密向量召回（BGE-M3 语义检索）
         dense_results = self.dense_retrieve(rewritten_query)
 
-        # 3. 稀疏向量召回（BM25）
-        sparse_results = self.sparse_retrieve(rewritten_query)
+        # 3. BGE-M3 稀疏向量召回（关键词权重匹配，92% 阈值）
+        sparse_results = self.sparse_retrieve(rewritten_query, dense_results)
 
-        # 4. 结果合并
+        # 4. 结果合并（加权融合）
         merged_results = self.merge_results(dense_results, sparse_results)
 
         # 5. 重排序（可选）
@@ -109,48 +127,126 @@ class MultiVectorRetriever:
         return self.hyde_rewriter.rewrite(query)
 
     def dense_retrieve(self, query: str) -> List[Dict[str, Any]]:
-        """稠密向量召回（语义匹配）"""
-        # 编码 query
+        """稠密向量召回（BGE-M3 语义匹配）"""
         query_embedding = self.hyde_rewriter.embed([query])[0]
 
-        # Milvus 向量搜索
         results = self.milvus_client.search(
             collection_name=self.collection_name,
             vectors=[query_embedding.tolist()],
-            top_k=self.top_k * 2,  # 多召回一些，后续合并
+            top_k=self.top_k * 3,
             output_fields=["id", "parent_id", "chunk_text", "parent_text", "metadata"]
         )
 
         parsed_results = []
         if results and results[0]:
             for hit in results[0]:
+                metadata = hit.entity.get("metadata", {})
+                if isinstance(metadata, str):
+                    import json
+                    try: metadata = json.loads(metadata)
+                    except: metadata = {}
                 parsed_results.append({
                     "id": hit.id,
                     "score": hit.distance,
                     "chunk_text": hit.entity.get("chunk_text", ""),
                     "parent_text": hit.entity.get("parent_text", ""),
-                    "metadata": hit.entity.get("metadata", {}),
+                    "metadata": metadata,
                     "retrieval_type": "dense"
                 })
 
         return parsed_results
 
-    def sparse_retrieve(self, query: str) -> List[Dict[str, Any]]:
+    def sparse_retrieve(self, query: str, dense_candidates: List[Dict] = None) -> List[Dict[str, Any]]:
         """
-        稀疏向量召回（关键词匹配）
-        预留 BM25 接口
+        BGE-M3 稀疏向量召回（词权重匹配）
+        子块关键词检索 → 命中后返回父块内容
+
+        对稠密候选结果计算稀疏相似度，阈值 >= 92% 的视为命中
         """
-        # 预留接口：可使用 rank_bm25 或 Elasticsearch
-        # 这里简单返回空列表，实际应接入 BM25
-        return []
+        if not self.sparse_model or not dense_candidates:
+            return []
+
+        try:
+            # BGE-M3 对 query 生成稀疏词权重
+            query_sparse = self.sparse_model.encode(
+                [query],
+                return_dense=False,
+                return_sparse=True
+            )["sparse_embedding"]
+            if not query_sparse or len(query_sparse) == 0:
+                return []
+
+            # 对每个稠密候选的 chunk_text 计算稀疏得分
+            sparse_results = []
+            for doc in dense_candidates:
+                chunk = doc.get("chunk_text", "")
+                if not chunk.strip():
+                    continue
+
+                # 获取文档的稀疏词权重
+                doc_sparse = self.sparse_model.encode(
+                    [chunk],
+                    return_dense=False,
+                    return_sparse=True
+                )["sparse_embedding"]
+                if not doc_sparse or len(doc_sparse) == 0:
+                    continue
+
+                # 计算 query 与 chunk 的稀疏相似度（cosine / dot product）
+                sparse_score = self._compute_sparse_similarity(query_sparse, doc_sparse)
+
+                # 92% 阈值过滤
+                if sparse_score >= self.sparse_threshold:
+                    sparse_results.append({
+                        **doc,
+                        "score": float(sparse_score),
+                        "retrieval_type": "sparse"
+                    })
+
+            print(f"[MultiVectorRetriever] BGE-M3 稀疏检索: {len(sparse_results)} 个结果 >= {self.sparse_threshold}")
+            return sparse_results
+
+        except Exception as e:
+            print(f"[MultiVectorRetriever] BGE-M3 稀疏检索失败: {e}")
+            return []
+
+    def _compute_sparse_similarity(self, query_sparse, doc_sparse) -> float:
+        """计算两个稀疏向量的余弦相似度"""
+        # query_sparse 和 doc_sparse 是 dict-like 对象 {token_id: weight}
+        if isinstance(query_sparse, dict):
+            q_dict = query_sparse
+        else:
+            q_dict = {int(k): float(v) for k, v in query_sparse.items()}
+
+        if isinstance(doc_sparse, dict):
+            d_dict = doc_sparse
+        else:
+            d_dict = {int(k): float(v) for k, v in doc_sparse.items()}
+
+        # 计算点积（公共 token 的权重乘积之和）
+        dot_product = 0.0
+        q_norm_sq = 0.0
+        d_norm_sq = 0.0
+
+        for token_id, weight in q_dict.items():
+            q_norm_sq += weight * weight
+            if token_id in d_dict:
+                dot_product += weight * d_dict[token_id]
+
+        for weight in d_dict.values():
+            d_norm_sq += weight * weight
+
+        q_norm = np.sqrt(q_norm_sq) if q_norm_sq > 0 else 1.0
+        d_norm = np.sqrt(d_norm_sq) if d_norm_sq > 0 else 1.0
+
+        return dot_product / (q_norm * d_norm) if (q_norm * d_norm) > 0 else 0.0
 
     def merge_results(
         self,
         dense_results: List[Dict],
         sparse_results: List[Dict]
     ) -> List[Dict]:
-        """合并稠密和稀疏结果"""
-        # 使用字典去重，按分数排序
+        """加权融合稠密和稀疏结果"""
         merged = {}
 
         for r in dense_results:
@@ -163,12 +259,11 @@ class MultiVectorRetriever:
             key = r.get("id") or r.get("chunk_text", "")[:50]
             if key in merged:
                 merged[key]["score"] += r.get("score", 0) * self.sparse_weight
+                merged[key]["retrieval_type"] = "hybrid"
             else:
                 merged[key] = r
                 merged[key]["score"] = r.get("score", 0) * self.sparse_weight
-                merged[key]["retrieval_type"] = "sparse"
 
-        # 排序返回
         sorted_results = sorted(merged.values(), key=lambda x: x.get("score", 0), reverse=True)
         return sorted_results[:self.top_k]
 
