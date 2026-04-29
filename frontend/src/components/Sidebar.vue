@@ -63,8 +63,32 @@
     </div>
 
 <!-- 底部：用户信息 -->
-<div class="p-2 border-t border-zinc-200 dark:border-zinc-800">
-  <UserMenu :user="user" @logout="$emit('logout')" />
+<div class="p-3 border-t border-zinc-200 dark:border-zinc-800">
+  <button
+    @click="showUserMenu = !showUserMenu"
+    class="w-full flex items-center gap-3 p-1.5 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+    :class="{ 'bg-zinc-200 dark:bg-zinc-800': showUserMenu }"
+  >
+    <div class="w-9 h-9 bg-gradient-to-br from-violet-600 to-purple-600 rounded-full flex items-center justify-center text-sm font-semibold text-white flex-shrink-0">
+      {{ user?.nickname?.charAt(0) || user?.username?.charAt(0) || '?' }}
+    </div>
+    <div class="min-w-0 flex-1 text-left" v-if="!collapsed">
+      <p class="text-sm font-semibold text-zinc-700 dark:text-zinc-200 truncate">{{ user?.nickname || user?.username || '用户' }}</p>
+      <p class="text-xs text-zinc-500 capitalize">{{ user?.role || 'student' }}</p>
+    </div>
+    <ChevronRight v-if="!collapsed" class="w-4 h-4 text-zinc-400 transition-transform" :class="{ 'rotate-90': showUserMenu }" />
+  </button>
+
+  <!-- 用户菜单展开内容 -->
+  <div v-if="showUserMenu && !collapsed" class="mt-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+    <button
+      @click="$emit('logout')"
+      class="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+    >
+      <LogOut class="w-4 h-4" />
+      退出登录
+    </button>
+  </div>
 </div>
 
     <!-- 收起/展开按钮 -->
@@ -80,8 +104,8 @@
 </template>
 
 <script setup>
-import { Bot, Plus, MessageSquare, Trash2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
-import UserMenu from './UserMenu.vue'
+import { ref } from 'vue'
+import { Bot, Plus, MessageSquare, Trash2, ChevronLeft, ChevronRight, LogOut } from 'lucide-vue-next'
 
 defineProps({
   sessions: { type: Array, default: () => [] },
@@ -91,4 +115,6 @@ defineProps({
 })
 
 defineEmits(['new-chat', 'select-session', 'toggle-collapse', 'delete-session', 'logout'])
+
+const showUserMenu = ref(false)
 </script>

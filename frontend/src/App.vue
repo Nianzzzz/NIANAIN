@@ -47,7 +47,6 @@
         @update:tab="rightPanelTab = $event"
         @update:theme="applyTheme"
         @update:default-model="onDefaultModelChange"
-        @logout="handleLogout"
         @upload-doc="handleUploadDoc"
       />
 
@@ -176,6 +175,7 @@ function openNotes() {
 }
 
 function openSettings() {
+  notesPanelOpen.value = false
   rightPanelOpen.value = true
   rightPanelTab.value = 'settings'
 }

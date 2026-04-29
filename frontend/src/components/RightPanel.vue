@@ -132,7 +132,7 @@
       <div v-if="activeTab === 'settings'" class="flex-1 overflow-y-auto">
         <!-- 外观 -->
         <div class="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
-          <h3 class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">外观</h3>
+          <h3 class="text-sm font-semibold text-zinc-700 dark:text-zinc-200 mb-3">外观</h3>
           <div class="grid grid-cols-3 gap-2">
             <button
               v-for="opt in themeOptions"
@@ -168,7 +168,7 @@
                 v-for="m in models"
                 :key="m"
                 @click="$emit('update:defaultModel', m)"
-                class="w-full text-left px-3 py-2 rounded-lg text-sm transition-all mb-0.5"
+                class="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition-all"
                 :class="defaultModel === m
                   ? 'bg-violet-50 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-600/30'
                   : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900 hover:text-zinc-800 dark:hover:text-zinc-200'"
@@ -193,51 +193,51 @@
           <div v-if="showAdvanced" class="mt-4 space-y-4">
             <!-- 检索参数 -->
             <div>
-              <h4 class="text-xs text-zinc-500 mb-2">检索参数</h4>
-              <div class="grid grid-cols-2 gap-2">
+              <h4 class="text-sm font-medium text-zinc-600 dark:text-zinc-300 mb-3">检索参数</h4>
+              <div class="space-y-3">
                 <div>
-                  <label class="text-[10px] text-zinc-500">Top-K 召回数</label>
-                  <input v-model.number="cfgRetrieval.top_k" type="number" min="1" max="20" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">Top-K 召回数</label>
+                  <input v-model.number="cfgRetrieval.top_k" type="number" min="1" max="20" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-zinc-500">Rerank Top-K</label>
-                  <input v-model.number="cfgRetrieval.rerank_top_k" type="number" min="1" max="10" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">Rerank Top-K</label>
+                  <input v-model.number="cfgRetrieval.rerank_top_k" type="number" min="1" max="10" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-zinc-500">BM25 阈值</label>
-                  <input v-model.number="cfgRetrieval.sparse_threshold" type="number" min="0.5" max="1" step="0.01" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">BM25 阈值</label>
+                  <input v-model.number="cfgRetrieval.sparse_threshold" type="number" min="0.5" max="1" step="0.01" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-zinc-500">稀疏权重</label>
-                  <input v-model.number="cfgRetrieval.sparse_weight" type="number" min="0" max="1" step="0.05" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">稀疏权重</label>
+                  <input v-model.number="cfgRetrieval.sparse_weight" type="number" min="0" max="1" step="0.05" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
               </div>
             </div>
             <!-- 模型参数 -->
             <div>
-              <h4 class="text-xs text-zinc-500 mb-2">模型参数</h4>
-              <div class="grid grid-cols-2 gap-2">
+              <h4 class="text-sm font-medium text-zinc-600 dark:text-zinc-300 mb-3">模型参数</h4>
+              <div class="space-y-3">
                 <div>
-                  <label class="text-[10px] text-zinc-500">Temperature</label>
-                  <input v-model.number="cfgModel.temperature" type="number" min="0" max="2" step="0.05" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">Temperature</label>
+                  <input v-model.number="cfgModel.temperature" type="number" min="0" max="2" step="0.05" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-zinc-500">Max Tokens</label>
-                  <input v-model.number="cfgModel.max_tokens" type="number" min="512" max="16384" step="512" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">Max Tokens</label>
+                  <input v-model.number="cfgModel.max_tokens" type="number" min="512" max="16384" step="512" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
               </div>
             </div>
             <!-- 缓存策略 -->
             <div>
-              <h4 class="text-xs text-zinc-500 mb-2">缓存策略</h4>
-              <div class="grid grid-cols-2 gap-2">
+              <h4 class="text-sm font-medium text-zinc-600 dark:text-zinc-300 mb-3">缓存策略</h4>
+              <div class="space-y-3">
                 <div>
-                  <label class="text-[10px] text-zinc-500">Redis TTL (秒)</label>
-                  <input v-model.number="cfgCache.redis_ttl" type="number" min="60" max="86400" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">Redis TTL (秒)</label>
+                  <input v-model.number="cfgCache.redis_ttl" type="number" min="60" max="86400" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-zinc-500">FAQ 自动添加(次)</label>
-                  <input v-model.number="cfgFaq.auto_add_threshold" type="number" min="1" max="20" class="w-full px-2 py-1 text-xs bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-700 dark:text-zinc-300" />
+                  <label class="text-xs text-zinc-500 block mb-1">FAQ 自动添加(次)</label>
+                  <input v-model.number="cfgFaq.auto_add_threshold" type="number" min="1" max="20" class="w-full px-3 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300" />
                 </div>
               </div>
             </div>
@@ -257,19 +257,6 @@
           </div>
         </div>
 
-        <!-- 登出 -->
-        <div class="px-5 py-4">
-          <button
-            @click="handleLogoutClick"
-            class="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-all"
-            :class="logoutConfirm
-              ? 'bg-red-600 text-white hover:bg-red-500'
-              : 'bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/20'"
-          >
-            <LogOut class="w-4 h-4" />
-            {{ logoutConfirm ? '确认退出？' : '退出登录' }}
-          </button>
-        </div>
       </div>
     </aside>
   </Transition>
@@ -277,7 +264,7 @@
 
 <script setup>
 import { ref, reactive, watch, onMounted } from 'vue'
-import { X, Upload, FileText, Trash2, ChevronRight, Check, LogOut, Sun, Moon, Monitor, Database, Settings, Loader2, CheckCircle, XCircle } from 'lucide-vue-next'
+import { X, Upload, FileText, Trash2, ChevronRight, Check, Sun, Moon, Monitor, Database, Settings, Loader2, CheckCircle, XCircle } from 'lucide-vue-next'
 import { getAvailableModels, listDocuments, getDocumentChunks, deleteDocument, uploadDocument, getSettings, resetSettings } from '../api'
 
 const props = defineProps({
@@ -288,7 +275,7 @@ const props = defineProps({
   user: { type: Object, default: null }
 })
 
-const emit = defineEmits(['close', 'update:tab', 'update:theme', 'update:defaultModel', 'logout', 'upload-doc', 'delete-doc'])
+const emit = defineEmits(['close', 'update:tab', 'update:theme', 'update:defaultModel', 'upload-doc', 'delete-doc'])
 
 const tabs = [
   { key: 'knowledge', label: '知识库', icon: Database },
@@ -460,24 +447,10 @@ function formatModelName(model) {
   return m[model] || model
 }
 
-// 登出
-const logoutConfirm = ref(false)
-function handleLogoutClick() {
-  if (logoutConfirm.value) {
-    emit('logout')
-    logoutConfirm.value = false
-  } else {
-    logoutConfirm.value = true
-    setTimeout(() => { logoutConfirm.value = false }, 3000)
-  }
-}
-
 watch(() => props.visible, (val) => {
   if (val) {
     loadDocs()
     if (props.activeTab === 'settings') { loadModels(); loadSettings() }
-  } else {
-    logoutConfirm.value = false
   }
 })
 
