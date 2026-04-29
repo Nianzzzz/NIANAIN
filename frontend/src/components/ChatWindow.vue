@@ -18,17 +18,10 @@
         </span>
       </div>
 
-      <!-- 右侧：知识库切换 + 用户菜单 -->
-      <div class="flex items-center gap-2 flex-shrink-0">
-        <button
-          @click="$emit('toggle-right-panel')"
-          class="p-1.5 text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors flex-shrink-0"
-          title="知识库 / 设置"
-        >
-          <PanelRight class="w-4 h-4" />
-        </button>
-        <UserMenu :user="user" @logout="$emit('logout')" />
-      </div>
+<!-- 顶部导航（右上角） -->
+<div class="flex items-center gap-2 flex-shrink-0">
+  <TopBar :active="activePanel" @open-kb="$emit('open-kb')" @open-notes="$emit('open-notes')" @open-settings="$emit('open-settings')" />
+</div>
     </header>
 
     <!-- 消息列表 -->
@@ -94,21 +87,21 @@
 <script setup>
 import { ref, watch, nextTick } from 'vue'
 import { Sparkles, PanelRight, ArrowDown } from 'lucide-vue-next'
+import TopBar from './TopBar.vue'
 import MessageBubble from './MessageBubble.vue'
 import MessageInput from './MessageInput.vue'
 import ModelSelector from './ModelSelector.vue'
-import UserMenu from './UserMenu.vue'
-
 const props = defineProps({
   title: { type: String, default: '新对话' },
   messages: { type: Array, default: () => [] },
   isLoading: { type: Boolean, default: false },
   lastResponseTime: { type: Number, default: null },
   inputPlaceholder: { type: String, default: '输入您的问题，Enter 发送...' },
-  user: { type: Object, default: null }
+  user: { type: Object, default: null },
+  activePanel: { type: String, default: '' }
 })
 
-const emit = defineEmits(['send', 'toggle-right-panel', 'logout', 'upload'])
+const emit = defineEmits(['send', 'toggle-right-panel', 'logout', 'upload', 'open-kb', 'open-notes', 'open-settings'])
 
 const inputText = ref('')
 const messagesContainer = ref(null)

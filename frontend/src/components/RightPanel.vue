@@ -1,6 +1,11 @@
 <template>
   <Transition name="panel-slide">
-    <aside v-if="visible" class="w-[380px] h-full bg-white dark:bg-zinc-950 border-l border-zinc-200 dark:border-zinc-800 flex flex-col flex-shrink-0">
+    <aside v-if="visible" class="relative w-[380px] h-full bg-white dark:bg-zinc-950 border-l border-zinc-200 dark:border-zinc-800 flex flex-col flex-shrink-0">
+  <!-- 收起按钮 -->
+  <button @click="$emit('close')" class="absolute -left-3 top-4 w-6 h-6 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-full flex items-center justify-center shadow-sm hover:shadow-md hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-all z-10 group" title="收起侧边栏">
+    <ChevronRight class="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300 transition-colors" />
+  </button>
+
       <!-- Tab切换 -->
       <div class="flex border-b border-zinc-200 dark:border-zinc-800">
         <button
@@ -14,9 +19,6 @@
         >
           <component :is="tab.icon" class="w-4 h-4" />
           {{ tab.label }}
-        </button>
-        <button @click="$emit('close')" class="px-3 py-3 text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors">
-          <X class="w-4 h-4" />
         </button>
       </div>
 

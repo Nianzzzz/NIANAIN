@@ -62,31 +62,10 @@
       </div>
     </div>
 
-    <!-- 底部：知识库 + 笔记 + 版本号 -->
-    <div class="p-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1">
-      <button
-        @click="$emit('open-kb')"
-        class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 transition-all text-sm"
-        :title="collapsed ? '知识库' : ''"
-      >
-        <Database class="w-4 h-4 flex-shrink-0" />
-        <span v-if="!collapsed">知识库</span>
-      </button>
-      <div class="border-t border-zinc-200 dark:border-zinc-700 my-1 mx-2"></div>
-      <button
-        @click="$emit('open-notes')"
-        class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 transition-all text-sm"
-        :title="collapsed ? '笔记' : ''"
-      >
-        <NotebookPen class="w-4 h-4 flex-shrink-0" />
-        <span v-if="!collapsed">笔记</span>
-      </button>
-      <div class="border-t border-zinc-200 dark:border-zinc-700 my-1 mx-2"></div>
-      <div class="text-center text-xs text-zinc-400 dark:text-zinc-700 mt-1">
-        <span v-if="!collapsed">v2.0.0</span>
-        <span v-else class="text-[10px]">2.0</span>
-      </div>
-    </div>
+<!-- 底部：用户信息 -->
+<div class="p-2 border-t border-zinc-200 dark:border-zinc-800">
+  <UserMenu :user="user" @logout="$emit('logout')" />
+</div>
 
     <!-- 收起/展开按钮 -->
     <button
@@ -101,13 +80,15 @@
 </template>
 
 <script setup>
-import { Bot, Plus, MessageSquare, Trash2, NotebookPen, ChevronLeft, ChevronRight, Database } from 'lucide-vue-next'
+import { Bot, Plus, MessageSquare, Trash2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import UserMenu from './UserMenu.vue'
 
 defineProps({
   sessions: { type: Array, default: () => [] },
   currentSessionId: { type: [String, Number], default: null },
-  collapsed: { type: Boolean, default: false }
+  collapsed: { type: Boolean, default: false },
+  user: { type: Object, default: null }
 })
 
-defineEmits(['new-chat', 'select-session', 'toggle-collapse', 'delete-session', 'open-notes', 'open-kb'])
+defineEmits(['new-chat', 'select-session', 'toggle-collapse', 'delete-session', 'logout'])
 </script>

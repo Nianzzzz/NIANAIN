@@ -11,13 +11,12 @@
       <Sidebar
         :sessions="sessions"
         :current-session-id="currentSessionId"
-        :collapsed="sidebarCollapsed"
+        :collapsed="sidebarCollapsed" :user="currentUser"
         @new-chat="createNewChat"
         @select-session="selectSession"
         @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
         @delete-session="deleteSession"
-        @open-notes="notesPanelOpen = true"
-        @open-kb="rightPanelOpen = true; rightPanelTab = 'knowledge'"
+  @logout="handleLogout"
       />
 
       <!-- 右侧主聊天区 -->
@@ -27,10 +26,14 @@
         :is-loading="isLoading"
         :last-response-time="lastResponseTime"
         :user="currentUser"
+  :active-panel="activePanel"
         @send="handleSend"
         @toggle-right-panel="toggleRightPanel"
         @logout="handleLogout"
         @upload="handleUploadDoc"
+  @open-kb="openKnowledgeBase"
+  @open-notes="openNotes"
+  @open-settings="openSettings"
       />
 
       <!-- 右侧面板（知识库 / 设置） -->
@@ -156,6 +159,26 @@ function applyTheme(theme) {
 const rightPanelOpen = ref(false)
 const rightPanelTab = ref('knowledge')
 const notesPanelOpen = ref(false)
+
+const activePanel = computed(() => {
+  if (rightPanelOpen.value) return rightPanelTab.value
+  if (notesPanelOpen.value) return 'notes'
+  return ''
+})
+
+function openKnowledgeBase() {
+  rightPanelOpen.value = true
+  rightPanelTab.value = 'knowledge'
+}
+
+function openNotes() {
+  notesPanelOpen.value = true
+}
+
+function openSettings() {
+  rightPanelOpen.value = true
+  rightPanelTab.value = 'settings'
+}
 
 function toggleRightPanel() {
   if (rightPanelOpen.value) {
