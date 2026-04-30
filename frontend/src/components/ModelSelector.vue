@@ -3,7 +3,7 @@
     <!-- 触发按钮 -->
     <button
       @click="isOpen = !isOpen"
-      class="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-700 rounded-lg text-sm text-zinc-700 dark:text-zinc-300 transition-all"
+      class="flex items-center gap-1.5 bg-white dark:bg-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-600 border border-zinc-300 dark:border-zinc-500 rounded-lg text-sm text-zinc-800 dark:text-zinc-200 transition-all shadow-sm"
       :class="compact ? 'px-2 py-1 text-xs' : 'px-3 py-1.5'"
       translate="no"
     >
@@ -60,8 +60,8 @@
                 @click="selectModel(model)"
                 class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center justify-between"
                 :class="model === selectedModel
-                  ? 'bg-violet-600/20 text-violet-300 border border-violet-600/30'
-                  : 'text-zinc-300 hover:bg-zinc-800'"
+                  ? 'bg-violet-50 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-600/30'
+                  : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
               >
                 <span class="truncate">{{ formatModelName(model) }}</span>
                 <Check v-if="model === selectedModel" class="w-3.5 h-3.5 text-violet-400 flex-shrink-0" />

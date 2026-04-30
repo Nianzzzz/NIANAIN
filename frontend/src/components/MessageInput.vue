@@ -84,7 +84,7 @@ const textareaRef = ref(null)
 const fileInputRef = ref(null)
 const isComposing = ref(false)
 const webSearchEnabled = ref(false)
-const kbEnabled = ref(true)
+const kbEnabled = ref(false)
 
 const inputText = computed({
   get: () => props.modelValue,

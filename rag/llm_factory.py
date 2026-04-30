@@ -67,8 +67,7 @@ class LLMFactory:
         "deepseek-v4-pro",         # 新版 V4 Pro（旗舰性能）
     }
 
-    # NVIDIA NIM 支持的模型
-    # NVIDIA NIM 支持的模型（使用 OpenAI 兼容 API）
+    # NVIDIA NIM 支持的模型（使用 LangChain ChatNVIDIA）
     NVIDIA_MODELS = {
         "z-ai/glm-5.1",
         "moonshotai/kimi-k2-thinking",
@@ -76,9 +75,13 @@ class LLMFactory:
         "minimax-2.7",
         "qwen3.5-122b-a10b",
         "deepseek-v3.2",
+        "nvidia/llama-3.1-nemotron-70b-instruct"
+    }
+
+    # NVIDIA 托管的 DeepSeek 模型（使用原生 OpenAI 格式，绕过 LangChain）
+    NVIDIA_DEEPSEEK_MODELS = {
         "deepseek-ai/deepseek-v4-flash",
         "deepseek-ai/deepseek-v4-pro",
-        "nvidia/llama-3.1-nemotron-70b-instruct"
     }
 
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -88,9 +91,15 @@ class LLMFactory:
 
     @staticmethod
     def is_nvidia_model(model_name: str) -> bool:
-        """判断是否为 NVIDIA 模型"""
+        """判断是否为 NVIDIA 模型（含 NVIDIA 托管的 DeepSeek）"""
         mn = model_name.lower().strip()
-        return mn in LLMFactory.NVIDIA_MODELS or any(m in mn for m in LLMFactory.NVIDIA_MODELS)
+        all_nvidia = LLMFactory.NVIDIA_MODELS | LLMFactory.NVIDIA_DEEPSEEK_MODELS
+        return mn in all_nvidia or any(m in mn for m in all_nvidia)
+
+    @staticmethod
+    def is_nvidia_deepseek_model(model_name: str) -> bool:
+        """判断是否为 NVIDIA 托管的 DeepSeek 模型（使用 OpenAI 格式）"""
+        return model_name.lower().strip() in LLMFactory.NVIDIA_DEEPSEEK_MODELS
 
     @staticmethod
     def is_deepseek_model(model_name: str) -> bool:
@@ -119,7 +128,9 @@ class LLMFactory:
             return self._create_dashscope_llm(model_name, **kwargs)
         elif model_name in self.DEEPSEEK_MODELS:
             return self._create_deepseek_llm(model_name, **kwargs)
-        elif self.is_nvidia_model(model_name):
+        elif model_name in self.NVIDIA_DEEPSEEK_MODELS:
+            return self._create_nvidia_deepseek_llm(model_name, **kwargs)
+        elif model_name in self.NVIDIA_MODELS:
             return self._create_nvidia_llm(model_name, **kwargs)
         else:
             print(f"[LLMFactory] 未知模型 '{model_name}'，默认使用阿里云百炼")
@@ -174,6 +185,17 @@ class LLMFactory:
         except Exception as e:
             print(f"[LLMFactory] 创建 DeepSeek 模型失败: {e}")
             raise
+
+    def _create_nvidia_deepseek_llm(self, model_name: str, **kwargs):
+        """创建 NVIDIA DeepSeek LLM (原生 OpenAI 格式，绕过 LangChain)"""
+        import openai
+        client = openai.AsyncOpenAI(
+            base_url=self.NVIDIA_BASE_URL,
+            api_key=settings.nvidia_api_key,
+            timeout=180.0,
+        )
+        print(f"[LLMFactory] 创建 NVIDIA DeepSeek 模型 (OpenAI): {model_name}")
+        return {"client": client, "model": model_name, "type": "openai_nvidia"}
 
     def _create_nvidia_llm(self, model_name: str, **kwargs):
         """创建 NVIDIA NIM LLM"""
@@ -253,6 +275,74 @@ class LLMFactory:
 
         # 构建 prompt
         prompt = self._build_prompt(query, context)
+
+        # NVIDIA DeepSeek 模型：使用原生 OpenAI 格式（绕过 LangChain）
+        if self.is_nvidia_deepseek_model(model_name):
+            import openai
+            import asyncio
+            print(f"[LLMFactory] NVIDIA DeepSeek 非流式调用: {model_name}")
+
+            openai_messages = [
+                {"role": "system", "content": system_prompt or self._get_default_system_prompt()},
+                {"role": "user", "content": prompt}
+            ]
+
+            client = openai.AsyncOpenAI(
+                base_url=self.NVIDIA_BASE_URL,
+                api_key=settings.nvidia_api_key,
+                timeout=180.0,
+            )
+
+            try:
+                response = await asyncio.wait_for(
+                    client.chat.completions.create(
+                        model=model_name,
+                        messages=openai_messages,
+                        temperature=1.0,
+                        top_p=0.95,
+                        max_tokens=16384,
+                        extra_body={"chat_template_kwargs": {"thinking": False, "reasoning_effort": "high"}},
+                    ),
+                    timeout=180.0
+                )
+
+                latency = (time.time() - start_time) * 1000
+                choice = response.choices[0]
+                content = choice.message.content or ""
+                reasoning_content = getattr(choice.message, "reasoning", None) or getattr(choice.message, "reasoning_content", None)
+
+                final_model = model_name
+                if reasoning_content:
+                    final_model = model_name + " (思考)"
+
+                return LLMResponse(
+                    content=content,
+                    reasoning_content=reasoning_content,
+                    model=final_model,
+                    tokens_used=response.usage.total_tokens if response.usage else 0,
+                    latency_ms=latency
+                )
+
+            except (asyncio.TimeoutError, TimeoutError):
+                return LLMResponse(
+                    content=f"请求超时：模型 '{model_name}'（NVIDIA API）响应时间超过 180 秒，请稍后重试或切换模型。",
+                    model=model_name,
+                    latency_ms=(time.time() - start_time) * 1000
+                )
+            except Exception as e:
+                error_msg = str(e)
+                print(f"[LLMFactory] NVIDIA DeepSeek 生成失败: {error_msg}")
+                if "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                    return LLMResponse(
+                        content=f"连接超时：模型 '{model_name}' 未能在限定时间内响应，请稍后重试。",
+                        model=model_name,
+                        latency_ms=(time.time() - start_time) * 1000
+                    )
+                return LLMResponse(
+                    content=f"生成答案时出错: {error_msg}",
+                    model=model_name,
+                    latency_ms=(time.time() - start_time) * 1000
+                )
 
         # 获取 LLM 实例
         try:
@@ -360,17 +450,48 @@ class LLMFactory:
         messages.append({"role": "user", "content": prompt})
 
         is_nvidia = self.is_nvidia_model(model_name)
+        is_nvidia_chat = model_name.lower().strip() in self.NVIDIA_MODELS
+        is_nvidia_ds = self.is_nvidia_deepseek_model(model_name)
         is_dashscope = self.is_dashscope_model(model_name)
 
         try:
-            if is_nvidia:
-                # NVIDIA 使用 ChatNVIDIA astream
+            if is_nvidia_chat:
+                # NVIDIA 原生模型使用 ChatNVIDIA astream
                 llm = self.get_llm(model_name, **kwargs)
                 async for chunk in llm.astream(messages):
                     content = chunk.content if hasattr(chunk, 'content') else str(chunk)
                     if content:
                         yield {"type": "token", "content": content}
                         await asyncio.sleep(0)
+            elif is_nvidia_ds:
+                # NVIDIA DeepSeek 模型：原生 OpenAI 格式流式调用
+                # NVIDIA API 自带 stream=True，直接透传即可
+                import openai
+                print(f"[LLMFactory] NVIDIA DeepSeek 流式调用: {model_name}")
+
+                client = openai.AsyncOpenAI(
+                    base_url=self.NVIDIA_BASE_URL,
+                    api_key=settings.nvidia_api_key,
+                    timeout=180.0,
+                )
+
+                stream = await client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    temperature=1.0,
+                    top_p=0.95,
+                    max_tokens=16384,
+                    extra_body={"chat_template_kwargs": {"thinking": False, "reasoning_effort": "high"}},
+                    stream=True,
+                )
+
+                async for chunk in stream:
+                    if not getattr(chunk, "choices", None):
+                        continue
+                    delta = chunk.choices[0].delta if chunk.choices else None
+                    if delta and delta.content:
+                        yield {"type": "token", "content": delta.content}
+                    await asyncio.sleep(0)
             else:
                 # DashScope / DeepSeek：使用原生 OpenAI 客户端流式调用
                 import openai
@@ -492,5 +613,5 @@ def get_available_models() -> Dict[str, List[str]]:
     return {
         "阿里云百炼": list(LLMFactory.DASHSCOPE_MODELS),
         "DeepSeek": list(LLMFactory.DEEPSEEK_MODELS),
-        "NVIDIA NIM (仅对话)": list(LLMFactory.NVIDIA_MODELS)
+        "NVIDIA NIM (仅对话)": sorted(LLMFactory.NVIDIA_MODELS | LLMFactory.NVIDIA_DEEPSEEK_MODELS)
     }

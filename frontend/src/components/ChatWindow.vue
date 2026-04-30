@@ -152,7 +152,7 @@ watch(
   }
 )
 
-function handleSend(text, webSearch = false, kbEnabled = true) {
+function handleSend(text, webSearch = false, kbEnabled = false) {
   emit('send', text, selectedModel.value, webSearch, kbEnabled)
 }
 </script>

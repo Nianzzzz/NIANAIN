@@ -36,18 +36,22 @@
   @open-settings="openSettings"
       />
 
-      <!-- 右侧面板（知识库 / 设置） -->
+      <!-- 右侧面板（知识库） -->
       <RightPanel
         :visible="rightPanelOpen"
-        :active-tab="rightPanelTab"
-        :theme="currentTheme"
-        :default-model="defaultModel"
         :user="currentUser"
         @close="rightPanelOpen = false"
-        @update:tab="rightPanelTab = $event"
+        @upload-doc="handleUploadDoc"
+      />
+
+      <!-- 设置弹窗 -->
+      <SettingsModal
+        :visible="settingsModalOpen"
+        :user="currentUser"
+        @close="settingsModalOpen = false"
         @update:theme="applyTheme"
         @update:default-model="onDefaultModelChange"
-        @upload-doc="handleUploadDoc"
+        @logout="handleLogout"
       />
 
       <NotesPanel
@@ -66,6 +70,7 @@ import ChatWindow from './components/ChatWindow.vue'
 import AuthModal from './components/AuthModal.vue'
 import RightPanel from './components/RightPanel.vue'
 import NotesPanel from './components/NotesPanel.vue'
+import SettingsModal from './components/SettingsModal.vue'
 import {
   askQuestionStream, isAuthenticated, getCurrentUser, clearAuthToken,
   saveChatHistory, loadChatHistory, getUserIdFromToken, uploadDocument
@@ -156,28 +161,25 @@ function applyTheme(theme) {
 
 // ========== 右侧面板 ==========
 const rightPanelOpen = ref(false)
-const rightPanelTab = ref('knowledge')
 const notesPanelOpen = ref(false)
+const settingsModalOpen = ref(false)
 
 const activePanel = computed(() => {
-  if (rightPanelOpen.value) return rightPanelTab.value
+  if (rightPanelOpen.value) return 'knowledge'
   if (notesPanelOpen.value) return 'notes'
   return ''
 })
 
 function openKnowledgeBase() {
-  rightPanelOpen.value = true
-  rightPanelTab.value = 'knowledge'
+  rightPanelOpen.value = !rightPanelOpen.value
 }
 
 function openNotes() {
-  notesPanelOpen.value = true
+  notesPanelOpen.value = !notesPanelOpen.value
 }
 
 function openSettings() {
-  notesPanelOpen.value = false
-  rightPanelOpen.value = true
-  rightPanelTab.value = 'settings'
+  settingsModalOpen.value = true
 }
 
 function toggleRightPanel() {
@@ -185,7 +187,6 @@ function toggleRightPanel() {
     rightPanelOpen.value = false
   } else {
     rightPanelOpen.value = true
-    rightPanelTab.value = 'knowledge'
   }
 }
 
@@ -272,7 +273,7 @@ function flushStream(targetMsg) {
   }
 }
 
-async function handleSend(text, selectedModel, webSearch = false, kbEnabled = true) {
+async function handleSend(text, selectedModel, webSearch = false, kbEnabled = false) {
   if (!currentSessionId.value) return
 
   const model = selectedModel || defaultModel.value

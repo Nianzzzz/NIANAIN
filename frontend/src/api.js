@@ -150,7 +150,7 @@ export async function askQuestion(question, modelName = 'qwen-max') {
  * @param {Object} callbacks - { onToken, onDone, onEnd, onError }
  * @returns {Promise<void>}
  */
-export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = true, callbacks = {}) {
+export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = false, callbacks = {}) {
   const { onToken, onDone, onEnd, onError } = callbacks
 
   const response = await fetch(`${API_BASE_URL}/ask/stream`, {
