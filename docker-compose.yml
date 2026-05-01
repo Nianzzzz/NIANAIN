@@ -7,7 +7,7 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-12345678}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-nianain}
     volumes:
-      - mysql_data:/var/lib/mysql
+      - D:/mysql_data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
@@ -126,7 +126,6 @@ services:
       - "80:80"
 
 volumes:
-  mysql_data:
   redis_data:
   etcd_data:
   minio_data:
