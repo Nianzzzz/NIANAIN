@@ -1,7 +1,14 @@
 <template>
   <div class="h-screen flex" :class="appBgClass">
+    <!-- 加载中 -->
+    <template v-if="authChecking">
+      <div class="flex-1 flex items-center justify-center">
+        <div class="w-8 h-8 border-2 border-violet-600 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    </template>
+
     <!-- 未登录 -->
-    <template v-if="!isLoggedIn">
+    <template v-else-if="!isLoggedIn">
       <AuthModal @success="onAuthSuccess" />
     </template>
 
@@ -52,7 +59,6 @@
         @update:theme="applyTheme"
         @update:default-model="onDefaultModelChange"
         @update:font-size="applyFontSize"
-        @logout="handleLogout"
       />
 
       <NotesPanel
@@ -80,6 +86,8 @@ import {
 // ========== 认证状态 ==========
 const currentUser = ref(null)
 const isLoggedIn = ref(false)
+const authChecking = ref(true) // token 验证中，防止登录界面闪烁
+const authHandled = ref(false) // 防止 onMounted 重复恢复历史
 const defaultModel = ref(localStorage.getItem('nianain_default_model') || 'qwen-max')
 const currentTheme = ref(localStorage.getItem('nianain_theme') || 'dark')
 
@@ -97,8 +105,9 @@ onMounted(async () => {
       const user = await getCurrentUser()
       currentUser.value = user
       isLoggedIn.value = true
+      // onAuthSuccess 已处理则跳过（避免覆盖新建的对话）
+      if (authHandled.value) { authChecking.value = false; return }
       restoreHistory()
-      // 登录后如果没有历史会话，自动创建
       if (sessions.value.length === 0) {
         createNewChat()
       }
@@ -107,33 +116,34 @@ onMounted(async () => {
       isLoggedIn.value = false
     }
   }
+  authChecking.value = false
 })
 
 function onAuthSuccess(result) {
   // 清除上一次登录的会话偏好
   localStorage.removeItem('nianain_kb_enabled')
   localStorage.removeItem('nianain_selected_model')
+  // 关闭所有弹窗/面板
+  settingsModalOpen.value = false
+  rightPanelOpen.value = false
+  notesPanelOpen.value = false
   currentUser.value = result.user
   isLoggedIn.value = true
+  authChecking.value = false
   applyTheme(localStorage.getItem('nianain_theme') || 'dark')
-  // 先恢复历史，无历史才创建新会话
+  authHandled.value = true
+  // 恢复历史会话，再新建一个对话作为当前页面
   restoreHistory()
-  if (sessions.value.length === 0) {
-    createNewChat()
-  }
+  createNewChat()
 }
 
 function handleLogout() {
   clearAuthToken()
-  currentUser.value = null
-  isLoggedIn.value = false
-  sessions.value = []
-  currentSessionId.value = null
-  Object.keys(messages).forEach(key => delete messages[key])
-  rightPanelOpen.value = false
   // 清除用户会话偏好（重新登录时重置）
   localStorage.removeItem('nianain_kb_enabled')
   localStorage.removeItem('nianain_selected_model')
+  // 刷新页面，清除 Teleport 残留 DOM 并回到登录界面
+  window.location.reload()
 }
 
 // ========== 主题管理 ==========

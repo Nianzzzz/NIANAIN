@@ -2,8 +2,8 @@
 .git
 .gitignore
 
-# Docker (don't send docker files to build context)
-docker/
+# Docker compose (not needed in build context)
+docker/docker-compose.yml
 
 # Python
 __pycache__

@@ -214,22 +214,6 @@
               </div>
             </div>
 
-            <!-- 登出 -->
-            <div class="px-6 py-4">
-              <button
-                @click="confirmLogout"
-                class="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-all"
-                :class="logoutConfirm
-                  ? 'bg-red-600 text-white hover:bg-red-500'
-                  : 'bg-red-50 dark:bg-red-500/10 text-red-500 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 border border-red-200 dark:border-red-500/20'"
-              >
-                <LogOut class="w-4 h-4" />
-                {{ logoutConfirm ? '确认退出登录？' : '退出登录' }}
-              </button>
-              <p v-if="logoutConfirm" class="text-xs text-zinc-400 dark:text-zinc-500 text-center mt-2">
-                再次点击确认退出，或点击其他区域取消
-              </p>
-            </div>
           </div>
         </div>
       </div>
@@ -239,7 +223,7 @@
 
 <script setup>
 import { ref, reactive, watch, onMounted } from 'vue'
-import { X, User, LogOut, Sun, Moon, Monitor, ChevronRight, Check } from 'lucide-vue-next'
+import { X, User, Sun, Moon, Monitor, ChevronRight, Check } from 'lucide-vue-next'
 import { getAvailableModels, getSettings, resetSettings } from '../api'
 
 const props = defineProps({
@@ -247,9 +231,7 @@ const props = defineProps({
   user: { type: Object, default: null }
 })
 
-const emit = defineEmits(['close', 'logout', 'update:theme', 'update:defaultModel', 'update:fontSize'])
-
-const logoutConfirm = ref(false)
+const emit = defineEmits(['close', 'update:theme', 'update:defaultModel', 'update:fontSize'])
 const availableModels = ref({})
 const modelLoading = ref(true)
 const showDefaultModel = ref(false)
@@ -308,19 +290,8 @@ watch(fontSize, (val) => {
   emit('update:fontSize', val)
 })
 
-function confirmLogout() {
-  if (logoutConfirm.value) {
-    emit('logout')
-    logoutConfirm.value = false
-  } else {
-    logoutConfirm.value = true
-    setTimeout(() => { logoutConfirm.value = false }, 3000)
-  }
-}
-
 // modal 关闭时重置状态
 watch(() => props.visible, (val) => {
-  if (!val) logoutConfirm.value = false
   if (val) {
     loadModels()
     loadCfg()

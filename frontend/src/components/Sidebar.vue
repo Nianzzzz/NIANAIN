@@ -128,20 +128,15 @@
         <!-- 昵称修改 -->
         <div class="px-1">
           <p class="text-xs font-medium text-zinc-400 dark:text-zinc-500 mb-1.5">显示名称</p>
-          <div class="flex items-center gap-1.5">
-            <input
-              v-model="editingNickname"
-              type="text"
-              maxlength="32"
-              class="flex-1 px-2.5 py-1.5 text-sm bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600"
-              placeholder="输入昵称"
-            />
-            <button
-              @click="saveNickname"
-              :disabled="!editingNickname.trim() || editingNickname.trim() === (user?.nickname || user?.username || '')"
-              class="px-3 py-1.5 text-xs font-medium bg-violet-600 text-white rounded-lg hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >保存</button>
-          </div>
+          <input
+            v-model="editingNickname"
+            type="text"
+            maxlength="32"
+            @blur="saveNickname"
+            @keydown.enter="$event.target.blur()"
+            class="w-full px-2.5 py-1.5 text-sm bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600"
+            placeholder="输入昵称"
+          />
         </div>
 
         <!-- 登出 -->
