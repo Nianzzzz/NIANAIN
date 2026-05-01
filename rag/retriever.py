@@ -11,7 +11,7 @@ from database.milvus_client import get_milvus_client
 class HyDERewriter:
     """
     HyDE（Hypothetical Document Embedding）Query 改写
-    使用假设性文档嵌入提升检索效果
+    使用 LLM 生成假设性文档，用假设性文档的 embedding 做检索
     """
 
     def __init__(self, model_path: str = None):
@@ -40,13 +40,77 @@ class HyDERewriter:
 
     def rewrite(self, query: str) -> str:
         """
-        生成假设性回答（待后续实现）
-        实际使用时调用 LLM 生成假设性文档，再用原 query 检索
+        HyDE 改写：调用 LLM 生成假设性文档
+        如果 LLM 不可用则回退到原 query
         """
-        # 预留接口：调用 LLM 生成假设性回答
-        # 假设性文档与原 query 一起编码检索
-        # 这里返回原 query，实际应返回 LLM 生成的回答
+        try:
+            return self._generate_hypothetical_doc(query)
+        except Exception as e:
+            print(f"[HyDERewriter] HyDE 生成失败，回退到原 query: {e}")
+            return query
+
+    def _generate_hypothetical_doc(self, query: str) -> str:
+        """使用 LLM 生成假设性文档（同步调用）"""
+        import urllib.request
+        import json
+
+        prompt = f"""请针对以下问题，写一段简短的参考文档内容（约200字），这段文档应该能回答这个问题。
+注意：直接输出文档内容，不要输出任何其他说明。
+
+问题：{query}"""
+
+        # 优先使用 DashScope（速度快、中文好）
+        if settings.dashscope_api_key:
+            return self._call_llm_sync(
+                base_url=settings.dashscope_base_url,
+                api_key=settings.dashscope_api_key,
+                model="qwen-turbo",
+                prompt=prompt,
+            )
+
+        # 备选 DeepSeek
+        if settings.deepseek_api_key:
+            return self._call_llm_sync(
+                base_url=settings.deepseek_base_url,
+                api_key=settings.deepseek_api_key,
+                model="deepseek-chat",
+                prompt=prompt,
+            )
+
+        # 无可用 LLM，回退
         return query
+
+    def _call_llm_sync(self, base_url: str, api_key: str, model: str, prompt: str) -> str:
+        """同步调用 OpenAI 兼容 API（用于 HyDE）"""
+        import urllib.request
+        import json
+
+        url = f"{base_url}/chat/completions"
+        body = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "你是一个AI技术领域的文档生成助手。"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.5,
+            "max_tokens": 300,
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read())
+            result = data["choices"][0]["message"]["content"].strip()
+            print(f"[HyDERewriter] HyDE 改写完成: {result[:80]}...")
+            return result
 
     def embed(self, texts: List[str]) -> np.ndarray:
         """编码文本为向量"""
@@ -98,7 +162,7 @@ class MultiVectorRetriever:
         self,
         query: str,
         use_hyde: bool = True,
-        use_rerank: bool = True
+        use_rerank: bool = False
     ) -> List[Dict[str, Any]]:
         """执行混合多路召回（稠密 + BGE-M3 稀疏）"""
         # 1. Query 预处理
@@ -115,10 +179,6 @@ class MultiVectorRetriever:
 
         # 4. 结果合并（加权融合）
         merged_results = self.merge_results(dense_results, sparse_results)
-
-        # 5. 重排序（可选）
-        if use_rerank:
-            merged_results = self.rerank(query, merged_results)
 
         return merged_results
 
@@ -142,9 +202,14 @@ class MultiVectorRetriever:
             for hit in results[0]:
                 metadata = hit.entity.get("metadata", {})
                 if isinstance(metadata, str):
-                    import json
-                    try: metadata = json.loads(metadata)
-                    except: metadata = {}
+                    import json, ast
+                    try:
+                        metadata = json.loads(metadata)
+                    except:
+                        try:
+                            metadata = ast.literal_eval(metadata)
+                        except:
+                            metadata = {}
                 parsed_results.append({
                     "id": hit.id,
                     "score": hit.distance,
@@ -159,15 +224,13 @@ class MultiVectorRetriever:
     def sparse_retrieve(self, query: str, dense_candidates: List[Dict] = None) -> List[Dict[str, Any]]:
         """
         BGE-M3 稀疏向量召回（词权重匹配）
-        子块关键词检索 → 命中后返回父块内容
-
-        对稠密候选结果计算稀疏相似度，阈值 >= 92% 的视为命中
+        需要 BGEM3Model 支持 return_sparse=True，普通 SentenceTransformer 不支持
         """
-        if not self.sparse_model or not dense_candidates:
+        if not dense_candidates:
             return []
 
         try:
-            # BGE-M3 对 query 生成稀疏词权重
+            # 尝试使用 BGE-M3 稀疏模式
             query_sparse = self.sparse_model.encode(
                 [query],
                 return_dense=False,
@@ -176,14 +239,12 @@ class MultiVectorRetriever:
             if not query_sparse or len(query_sparse) == 0:
                 return []
 
-            # 对每个稠密候选的 chunk_text 计算稀疏得分
             sparse_results = []
             for doc in dense_candidates:
                 chunk = doc.get("chunk_text", "")
                 if not chunk.strip():
                     continue
 
-                # 获取文档的稀疏词权重
                 doc_sparse = self.sparse_model.encode(
                     [chunk],
                     return_dense=False,
@@ -192,10 +253,7 @@ class MultiVectorRetriever:
                 if not doc_sparse or len(doc_sparse) == 0:
                     continue
 
-                # 计算 query 与 chunk 的稀疏相似度（cosine / dot product）
                 sparse_score = self._compute_sparse_similarity(query_sparse, doc_sparse)
-
-                # 92% 阈值过滤
                 if sparse_score >= self.sparse_threshold:
                     sparse_results.append({
                         **doc,
@@ -207,7 +265,9 @@ class MultiVectorRetriever:
             return sparse_results
 
         except Exception as e:
-            print(f"[MultiVectorRetriever] BGE-M3 稀疏检索失败: {e}")
+            # SentenceTransformer 不支持 return_sparse 等情况，静默跳过
+            if "return_sparse" not in str(e):
+                print(f"[MultiVectorRetriever] BGE-M3 稀疏检索失败: {e}")
             return []
 
     def _compute_sparse_similarity(self, query_sparse, doc_sparse) -> float:
@@ -280,21 +340,29 @@ class Reranker:
 
     @property
     def model(self):
-        """懒加载 BGE-Reranker 模型"""
+        """懒加载 Reranker 模型（使用 sentence-transformers CrossEncoder）"""
         if self._model is None:
             try:
-                from flagembedding import FlagReranker
-                print(f"[Reranker] 从本地加载 Reranker 模型: {self.model_path}")
-
-                # 直接使用本地绝对路径
-                self._model = FlagReranker(
+                from sentence_transformers import CrossEncoder
+                print(f"[Reranker] 从本地加载 CrossEncoder 模型: {self.model_path}")
+                self._model = CrossEncoder(
                     self.model_path,
-                    use_fp16=True
+                    max_length=512,
+                    device="cpu"
                 )
-                print("[Reranker] BGE-Reranker 模型加载成功")
+                print("[Reranker] CrossEncoder 模型加载成功")
             except Exception as e:
-                print(f"[Reranker] 模型加载失败: {e}")
-                self._model = None
+                print(f"[Reranker] CrossEncoder 加载失败: {e}")
+                # 回退到 FlagEmbedding
+                try:
+                    from FlagEmbedding import FlagReranker
+                    print(f"[Reranker] 尝试 FlagReranker: {self.model_path}")
+                    self._model = FlagReranker(self.model_path, use_fp16=False)
+                    self._model._use_flag = True
+                    print("[Reranker] FlagReranker 加载成功")
+                except Exception as e2:
+                    print(f"[Reranker] FlagReranker 也失败: {e2}")
+                    self._model = None
 
         return self._model
 
@@ -306,7 +374,7 @@ class Reranker:
     ) -> List[Dict[str, Any]]:
         """
         对结果进行重排序
-        使用 BGE-Reranker 进行精排
+        使用 CrossEncoder 或 FlagReranker 进行精排
         """
         if not results:
             return results
@@ -319,15 +387,24 @@ class Reranker:
             return results[:top_k]
 
         try:
-            # 构建 Query-Document 对
-            pairs = [[query, r.get("chunk_text", "") or r.get("parent_text", "")] for r in results]
+            # 构建 Query-Document 对（优先用 parent_text，内容更完整）
+            pairs = [[query, r.get("parent_text", "") or r.get("chunk_text", "")] for r in results]
 
             # 计算重排序分数
-            scores = self.model.compute_score(pairs)
+            if hasattr(self.model, '_use_flag') and self.model._use_flag:
+                scores = self.model.compute_score(pairs)
+            else:
+                scores = self.model.predict(pairs)
 
             # 注入重排序分数并按分数降序排序
+            import numpy as np
+            if isinstance(scores, np.ndarray):
+                scores = scores.tolist()
+            if not isinstance(scores, (list, tuple)):
+                scores = [scores]
             for i, score in enumerate(scores):
-                results[i]["rerank_score"] = score
+                if i < len(results):
+                    results[i]["rerank_score"] = float(score)
 
             # 按重排序分数排序
             results = sorted(results, key=lambda x: x.get("rerank_score", 0), reverse=True)
@@ -336,6 +413,8 @@ class Reranker:
 
         except Exception as e:
             print(f"[Reranker] 重排序失败: {e}")
+            import traceback
+            traceback.print_exc()
             return results[:top_k]
 
 

@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" @click.self="handleClose" translate="no">
+      <div v-if="visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" translate="no">
         <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-[95vw] max-w-5xl h-[90vh] flex flex-col overflow-hidden">
           <!-- Header -->
           <div class="flex items-center gap-3 px-6 py-4 border-b border-zinc-200 dark:border-zinc-800">
@@ -48,7 +48,7 @@
             <!-- Preview panel -->
             <div
               v-show="previewMode"
-              class="flex-1 overflow-y-auto p-6 bg-white dark:bg-zinc-950"
+              class="flex-1 overflow-y-auto p-6 bg-white dark:bg-zinc-950 note-editor-preview"
             >
               <div v-if="!content" class="text-zinc-400 dark:text-zinc-600 text-sm">暂无内容，切换到编辑模式开始写作...</div>
               <div v-else class="markdown-body" v-html="renderedPreview"></div>
@@ -78,6 +78,9 @@ import { ref, watch, computed, nextTick } from 'vue'
 import { X, Upload } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
+import texmath from 'markdown-it-texmath'
 import { updateNote, createNote, importNoteToKb } from '../api'
 
 const props = defineProps({
@@ -114,6 +117,17 @@ const md = new MarkdownIt({
   }
 })
 
+// KaTeX 数学公式支持
+md.use(texmath, {
+  engine: katex,
+  delimiters: ['dollars', 'fences', 'brackets'],
+  katexOptions: {
+    throwOnError: false,
+    strict: false,
+    output: 'html'
+  }
+})
+
 const renderedPreview = computed(() => {
   if (!content.value) return ''
   return md.render(content.value)
@@ -136,9 +150,6 @@ function showMsg(msg, isError = false) {
 }
 
 function handleClose() {
-  if (isDirty.value && title.value.trim()) {
-    if (!confirm('笔记尚未保存，是否放弃更改？')) return
-  }
   emit('close')
 }
 
@@ -198,4 +209,98 @@ watch(() => props.visible, (val) => {
 .modal-enter-active, .modal-leave-active { transition: all 0.2s ease; }
 .modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-from > div, .modal-leave-to > div { transform: scale(0.95); }
+</style>
+
+<style>
+/* NoteEditor markdown 渲染样式（unscoped，因为 v-html 内容不受 scoped 影响） */
+.note-editor-preview .markdown-body p code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.92em;
+  background: rgba(139, 92, 246, 0.1);
+  color: #7c3aed;
+  font-weight: 500;
+}
+
+.dark .note-editor-preview .markdown-body p code {
+  background: rgba(139, 92, 246, 0.12);
+  color: #a78bfa;
+}
+
+.note-editor-preview .markdown-body h1,
+.note-editor-preview .markdown-body h2,
+.note-editor-preview .markdown-body h3 {
+  font-weight: 600;
+  color: #27272a;
+  margin-top: 24px;
+  margin-bottom: 12px;
+}
+
+.dark .note-editor-preview .markdown-body h1,
+.dark .note-editor-preview .markdown-body h2,
+.dark .note-editor-preview .markdown-body h3 {
+  color: #f4f4f5;
+}
+
+.note-editor-preview .markdown-body p { margin: 12px 0; }
+.note-editor-preview .markdown-body ul,
+.note-editor-preview .markdown-body ol { padding-left: 24px; margin: 12px 0; }
+.note-editor-preview .markdown-body li { margin: 6px 0; }
+
+.note-editor-preview .markdown-body blockquote {
+  border-left: 3px solid #8b5cf6;
+  padding-left: 16px;
+  margin: 12px 0;
+  color: #71717a;
+}
+
+.dark .note-editor-preview .markdown-body blockquote { color: #a1a1aa; }
+
+.note-editor-preview .markdown-body a { color: #7c3aed; text-decoration: underline; }
+.dark .note-editor-preview .markdown-body a { color: #a78bfa; }
+
+.note-editor-preview .markdown-body hr {
+  border: none;
+  border-top: 1px solid #e4e4e7;
+  margin: 24px 0;
+}
+.dark .note-editor-preview .markdown-body hr { border-top-color: #27272a; }
+
+.note-editor-preview .markdown-body table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+.note-editor-preview .markdown-body th,
+.note-editor-preview .markdown-body td { padding: 8px 12px; border: 1px solid #e4e4e7; text-align: left; }
+.dark .note-editor-preview .markdown-body th,
+.dark .note-editor-preview .markdown-body td { border-color: #27272a; }
+.note-editor-preview .markdown-body th { background: #f4f4f5; }
+.dark .note-editor-preview .markdown-body th { background: #18181b; }
+
+/* KaTeX 样式 */
+.note-editor-preview .markdown-body .katex {
+  color: #27272a !important;
+}
+.note-editor-preview .markdown-body .katex .mathnormal,
+.note-editor-preview .markdown-body .katex .mathit,
+.note-editor-preview .markdown-body .katex .mathrm,
+.note-editor-preview .markdown-body .katex .mord,
+.note-editor-preview .markdown-body .katex .mbin,
+.note-editor-preview .markdown-body .katex .mrel,
+.note-editor-preview .markdown-body .katex .mopen,
+.note-editor-preview .markdown-body .katex .mclose,
+.note-editor-preview .markdown-body .katex .mpunct,
+.note-editor-preview .markdown-body .katex .minner {
+  color: #27272a !important;
+}
+.dark .note-editor-preview .markdown-body .katex,
+.dark .note-editor-preview .markdown-body .katex .mathnormal,
+.dark .note-editor-preview .markdown-body .katex .mathit,
+.dark .note-editor-preview .markdown-body .katex .mathrm,
+.dark .note-editor-preview .markdown-body .katex .mord,
+.dark .note-editor-preview .markdown-body .katex .mbin,
+.dark .note-editor-preview .markdown-body .katex .mrel,
+.dark .note-editor-preview .markdown-body .katex .mopen,
+.dark .note-editor-preview .markdown-body .katex .mclose,
+.dark .note-editor-preview .markdown-body .katex .mpunct,
+.dark .note-editor-preview .markdown-body .katex .minner {
+  color: #e4e4e7 !important;
+}
 </style>

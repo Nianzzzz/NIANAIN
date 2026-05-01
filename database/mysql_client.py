@@ -9,7 +9,7 @@ from sqlalchemy.pool import QueuePool
 from core.config import settings
 from database.models import Base, FAQ, User, LearningModule, UserModuleProgress
 from database.models import ChatSession, ChatMessage, KnowledgeBase, KnowledgeBaseDocument
-from database.models import SystemConfig
+from database.models import SystemConfig, Note
 
 
 class MySQLClient:
@@ -73,6 +73,7 @@ class MySQLClient:
         print(f"  - 知识库文档表 (kb_documents)")
         print(f"  - FAQ表 (faqs)")
         print(f"  - 系统配置表 (system_configs)")
+        print(f"  - 笔记表 (notes)")
 
     def get_session(self) -> Session:
         """获取数据库会话"""

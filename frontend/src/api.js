@@ -57,13 +57,24 @@ function getHeaders() {
  */
 async function handleResponse(response) {
   if (!response.ok) {
-    const error = await response.json()
+    let errorMsg = '请求失败'
+    try {
+      const error = await response.json()
+      if (typeof error.detail === 'string') {
+        errorMsg = error.detail
+      } else if (Array.isArray(error.detail)) {
+        errorMsg = error.detail.map(e => e.msg || JSON.stringify(e)).join('; ')
+      } else if (error.message) {
+        errorMsg = error.message
+      }
+    } catch {
+      errorMsg = `请求失败 (${response.status})`
+    }
     if (response.status === 401) {
-      // Token 过期，清除并提示重新登录
       clearAuthToken()
       throw new Error('登录已过期，请重新登录')
     }
-    throw new Error(error.detail || '请求失败')
+    throw new Error(errorMsg)
   }
   return await response.json()
 }

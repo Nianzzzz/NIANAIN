@@ -5,7 +5,7 @@ NIANAIN 数据库模型定义
 from datetime import datetime
 from enum import Enum as PyEnum
 from sqlalchemy import (
-    Column, Integer, String, Text, DateTime, JSON, ForeignKey,
+    Column, Integer, BigInteger, String, Text, DateTime, JSON, ForeignKey,
     Enum, Boolean, Float, Index
 )
 from sqlalchemy.ext.declarative import declarative_base
@@ -251,11 +251,10 @@ class Note(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True, comment="用户ID")
     title = Column(String(512), nullable=False, comment="笔记标题")
     content = Column(Text, nullable=False, comment="笔记内容")
-    session_id = Column(Integer, ForeignKey("chat_sessions.id", ondelete="SET NULL"), nullable=True, comment="来源会话ID")
+    session_id = Column(BigInteger, nullable=True, comment="来源会话ID")
     is_imported = Column(Boolean, default=False, comment="是否已导入知识库")
     kb_doc_id = Column(Integer, nullable=True, comment="导入到知识库后的文档ID")
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
 
     user = relationship("User", backref="notes")
-    session = relationship("ChatSession", backref="notes")

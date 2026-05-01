@@ -28,22 +28,68 @@
               </div>
             </div>
 
-            <!-- 外观 -->
+            <!-- 显示设置（可折叠） -->
             <div class="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800">
-              <h3 class="text-xs font-medium text-zinc-400 dark:text-zinc-500 uppercase tracking-wider mb-3">外观</h3>
-              <div class="grid grid-cols-3 gap-2">
-                <button
-                  v-for="opt in themeOptions"
-                  :key="opt.value"
-                  @click="theme = opt.value"
-                  class="flex flex-col items-center gap-1.5 p-3 rounded-xl border text-sm transition-all"
-                  :class="theme === opt.value
-                    ? 'border-violet-600 bg-violet-50 dark:bg-violet-600/10 text-violet-700 dark:text-violet-300'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-300'"
-                >
-                  <component :is="opt.icon" class="w-5 h-5" />
-                  <span>{{ opt.label }}</span>
-                </button>
+              <button @click="showDisplay = !showDisplay" class="w-full flex items-center justify-between text-xs font-medium text-zinc-400 dark:text-zinc-500 uppercase tracking-wider hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">
+                <span>显示设置</span>
+                <ChevronRight class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-90': showDisplay }" />
+              </button>
+              <div v-if="showDisplay" class="mt-4 space-y-4">
+                <!-- 主题 -->
+                <div>
+                  <label class="text-xs text-zinc-500 dark:text-zinc-400 block mb-2">主题外观</label>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button
+                      v-for="opt in themeOptions"
+                      :key="opt.value"
+                      @click="theme = opt.value"
+                      class="flex flex-col items-center gap-1.5 p-2.5 rounded-xl border text-xs transition-all"
+                      :class="theme === opt.value
+                        ? 'border-violet-600 bg-violet-50 dark:bg-violet-600/10 text-violet-700 dark:text-violet-300'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-300'"
+                    >
+                      <component :is="opt.icon" class="w-4 h-4" />
+                      <span>{{ opt.label }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 字体大小 -->
+                <div>
+                  <label class="text-xs text-zinc-500 dark:text-zinc-400 block mb-2">对话字体大小</label>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button
+                      v-for="opt in fontSizeOptions"
+                      :key="opt.value"
+                      @click="fontSize = opt.value"
+                      class="flex flex-col items-center gap-1 p-2.5 rounded-xl border text-xs transition-all"
+                      :class="fontSize === opt.value
+                        ? 'border-violet-600 bg-violet-50 dark:bg-violet-600/10 text-violet-700 dark:text-violet-300'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-300'"
+                    >
+                      <span class="font-bold" :style="{ fontSize: opt.preview }">A</span>
+                      <span>{{ opt.label }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 消息导航点 -->
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-sm text-zinc-700 dark:text-zinc-300">消息导航点</p>
+                    <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">在对话右侧显示可点击的消息定位点</p>
+                  </div>
+                  <button
+                    @click="showMessageNav = !showMessageNav"
+                    class="relative w-10 h-5 rounded-full transition-colors duration-200"
+                    :class="showMessageNav ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'"
+                  >
+                    <span
+                      class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200"
+                      :class="{ 'translate-x-5': showMessageNav }"
+                    ></span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -201,12 +247,13 @@ const props = defineProps({
   user: { type: Object, default: null }
 })
 
-const emit = defineEmits(['close', 'logout', 'update:theme', 'update:defaultModel'])
+const emit = defineEmits(['close', 'logout', 'update:theme', 'update:defaultModel', 'update:fontSize'])
 
 const logoutConfirm = ref(false)
 const availableModels = ref({})
 const modelLoading = ref(true)
 const showDefaultModel = ref(false)
+const showDisplay = ref(false)
 const showAdvanced = ref(false)
 const showRetrieval = ref(false)
 const showModel = ref(false)
@@ -222,6 +269,14 @@ const themeOptions = [
 // 从 localStorage 读取设置
 const theme = ref(localStorage.getItem('nianain_theme') || 'dark')
 const defaultModel = ref(localStorage.getItem('nianain_default_model') || 'qwen-max')
+const showMessageNav = ref(localStorage.getItem('nianain_show_message_nav') !== 'false') // 默认开启
+const fontSize = ref(localStorage.getItem('nianain_font_size') || 'medium')
+
+const fontSizeOptions = [
+  { value: 'small', label: '小', preview: '12px' },
+  { value: 'medium', label: '中', preview: '16px' },
+  { value: 'large', label: '大', preview: '20px' }
+]
 
 // 高级设置
 const cfgRetrieval = reactive({ top_k: 5, rerank_top_k: 3, sparse_threshold: 0.92, sparse_weight: 0.3, dense_weight: 0.7 })
@@ -239,6 +294,18 @@ watch(theme, (val) => {
 watch(defaultModel, (val) => {
   localStorage.setItem('nianain_default_model', val)
   emit('update:defaultModel', val)
+})
+
+// 持久化消息导航点设置
+watch(showMessageNav, (val) => {
+  localStorage.setItem('nianain_show_message_nav', val)
+  window.dispatchEvent(new CustomEvent('settings-changed', { detail: { showMessageNav: val } }))
+})
+
+// 持久化字体大小
+watch(fontSize, (val) => {
+  localStorage.setItem('nianain_font_size', val)
+  emit('update:fontSize', val)
 })
 
 function confirmLogout() {
@@ -273,7 +340,9 @@ function formatModelName(model) {
     'moonshotai/kimi-k2-thinking': 'Kimi-K2-Thinking', 'kimi-k2.5': 'Kimi-K2.5',
     'minimax-2.7': 'MiniMax-2.7', 'z-ai/glm-5.1': 'GLM-5.1',
     'qwen3.5-122b-a10b': 'Qwen3.5-122B',
-    'nvidia/llama-3.1-nemotron-70b-instruct': 'Llama-3.1-Nemotron'
+    'nvidia/llama-3.1-nemotron-70b-instruct': 'Llama-3.1-Nemotron',
+    'qwen2.5:7b-instruct-q4_K_M': 'Qwen2.5-7B (本地)',
+    'qwen3.5:0.8b': 'Qwen3.5-0.8B (本地)'
   }
   return m[model] || model
 }

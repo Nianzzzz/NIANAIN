@@ -65,7 +65,7 @@
         <div class="flex flex-wrap gap-2">
           <div v-for="(source, idx) in message.sources" :key="idx" class="group relative">
             <button
-              @click="expandedSourceIdx === idx ? expandedSourceIdx = -1 : expandedSourceIdx = idx"
+              @click.stop="expandedSourceIdx === idx ? expandedSourceIdx = -1 : expandedSourceIdx = idx"
               class="text-xs px-2.5 py-1 bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 rounded-lg hover:bg-violet-100 dark:hover:bg-violet-900/30 hover:text-violet-700 dark:hover:text-violet-300 transition-colors"
             >
               {{ source.file_name || source.source || '文档' }}
@@ -109,10 +109,13 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { User, Bot, Brain, ChevronDown, Cpu, Copy, Check } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
+import texmath from 'markdown-it-texmath'
 
 const props = defineProps({
   message: {
@@ -128,6 +131,13 @@ const props = defineProps({
 const isReasoningExpanded = ref(true)
 const expandedSourceIdx = ref(-1)
 const copied = ref(false)
+
+// 点击外部关闭来源弹窗
+function onDocClick() {
+  expandedSourceIdx.value = -1
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onUnmounted(() => document.removeEventListener('click', onDocClick))
 
 async function copyContent() {
   try {
@@ -146,7 +156,7 @@ async function copyContent() {
   }
 }
 
-// 初始化 markdown-it 并配置代码高亮
+// 初始化 markdown-it 并配置代码高亮 + 数学公式
 const md = new MarkdownIt({
   html: true,
   linkify: true,
@@ -162,6 +172,17 @@ const md = new MarkdownIt({
       } catch (__) {}
     }
     return `<pre class="hljs rounded-xl"><code>${md.utils.escapeHtml(str)}</code></pre>`
+  }
+})
+
+// 配置 KaTeX 数学公式渲染
+md.use(texmath, {
+  engine: katex,
+  delimiters: ['dollars', 'fences', 'brackets'],
+  katexOptions: {
+    throwOnError: false,
+    strict: false,
+    output: 'html'
   }
 })
 
@@ -183,12 +204,15 @@ function formatModelName(model) {
     'qwen-turbo': 'Qwen-Turbo', 'qwen-plus': 'Qwen-Plus', 'qwen-long': 'Qwen-Long',
     'deepseek-chat': 'DeepSeek-Chat', 'deepseek-reasoner': 'DeepSeek-Reasoner',
     'deepseek-v4-flash': 'DeepSeek-V4-Flash', 'deepseek-v4-pro': 'DeepSeek-V4-Pro',
-    'deepseek-v3.2': 'DeepSeek-V3.2',
-    'deepseek-ai/deepseek-v4-flash': 'DeepSeek-V4-Flash',
-    'deepseek-ai/deepseek-v4-pro': 'DeepSeek-V4-Pro',
-    'z-ai/glm-5.1': 'GLM-5.1', 'moonshotai/kimi-k2-thinking': 'Kimi-K2-Thinking',
-    'kimi-k2.5': 'Kimi-K2.5', 'minimax-2.7': 'MiniMax-2.7',
-    'qwen3.5-122b-a10b': 'Qwen3.5-122B',
+    'deepseek-ai/deepseek-v4-flash': 'DeepSeek-V4-Flash (NIM)',
+    'deepseek-ai/deepseek-v4-pro': 'DeepSeek-V4-Pro (NIM)',
+    'deepseek-ai/deepseek-v3.2': 'DeepSeek-V3.2 (NIM)',
+    'qwen/qwen3.5-122b-a10b': 'Qwen3.5-122B',
+    'qwen/qwen3.5-397b-a17b': 'Qwen3.5-397B',
+    'z-ai/glm-5.1': 'GLM-5.1', 'z-ai/glm4.7': 'GLM-4.7',
+    'minimaxai/minimax-m2.7': 'MiniMax-M2.7', 'minimaxai/minimax-m2.5': 'MiniMax-M2.5',
+    'moonshotai/kimi-k2.5': 'Kimi-K2.5', 'moonshotai/kimi-k2-thinking': 'Kimi-K2-Thinking',
+    'openai/gpt-oss-20b': 'GPT-OSS-20B',
     'nvidia/llama-3.1-nemotron-70b-instruct': 'Llama-3.1-Nemotron',
     'cache': 'Cache', 'faq': 'FAQ', 'rule': 'Rule'
   }
@@ -213,10 +237,14 @@ function formatModelName(model) {
 }
 
 .hljs {
-  background: #18181b !important;
+  background: #f4f4f5 !important;
   padding: 20px !important;
   border-radius: 16px !important;
   overflow-x: auto;
+}
+
+.dark .hljs {
+  background: #18181b !important;
 }
 
 .markdown-body pre.hljs {
@@ -227,18 +255,29 @@ function formatModelName(model) {
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 0.92em;
+  background: rgba(139, 92, 246, 0.1);
+  color: #7c3aed;
+  font-weight: 500;
+}
+
+.dark .markdown-body p code {
   background: rgba(139, 92, 246, 0.12);
   color: #a78bfa;
-  font-weight: 500;
 }
 
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3 {
   font-weight: 600;
-  color: #f4f4f5;
+  color: #27272a;
   margin-top: 24px;
   margin-bottom: 12px;
+}
+
+.dark .markdown-body h1,
+.dark .markdown-body h2,
+.dark .markdown-body h3 {
+  color: #f4f4f5;
 }
 
 .markdown-body p {
@@ -259,22 +298,38 @@ function formatModelName(model) {
   border-left: 3px solid #8b5cf6;
   padding-left: 16px;
   margin: 12px 0;
+  color: #71717a;
+}
+
+.dark .markdown-body blockquote {
   color: #a1a1aa;
 }
 
 .markdown-body a {
-  color: #a78bfa;
+  color: #7c3aed;
   text-decoration: underline;
 }
 
+.dark .markdown-body a {
+  color: #a78bfa;
+}
+
 .markdown-body a:hover {
+  color: #6d28d9;
+}
+
+.dark .markdown-body a:hover {
   color: #c4b5fd;
 }
 
 .markdown-body hr {
   border: none;
-  border-top: 1px solid #27272a;
+  border-top: 1px solid #e4e4e7;
   margin: 24px 0;
+}
+
+.dark .markdown-body hr {
+  border-top-color: #27272a;
 }
 
 .markdown-body table {
@@ -286,11 +341,73 @@ function formatModelName(model) {
 .markdown-body th,
 .markdown-body td {
   padding: 8px 12px;
-  border: 1px solid #27272a;
+  border: 1px solid #e4e4e7;
   text-align: left;
 }
 
+.dark .markdown-body th,
+.dark .markdown-body td {
+  border-color: #27272a;
+}
+
 .markdown-body th {
+  background: #f4f4f5;
+}
+
+.dark .markdown-body th {
   background: #18181b;
+}
+
+/* 数学公式样式 */
+.markdown-body .katex-display {
+  margin: 16px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 8px 0;
+}
+
+.markdown-body .katex {
+  font-size: 1.1em;
+  color: #27272a !important;
+}
+
+.markdown-body .katex .mathnormal,
+.markdown-body .katex .mathit,
+.markdown-body .katex .mathrm,
+.markdown-body .katex .mord,
+.markdown-body .katex .mbin,
+.markdown-body .katex .mrel,
+.markdown-body .katex .mopen,
+.markdown-body .katex .mclose,
+.markdown-body .katex .mpunct,
+.markdown-body .katex .minner {
+  color: #27272a !important;
+}
+
+.dark .markdown-body .katex,
+.dark .markdown-body .katex .mathnormal,
+.dark .markdown-body .katex .mathit,
+.dark .markdown-body .katex .mathrm,
+.dark .markdown-body .katex .mord,
+.dark .markdown-body .katex .mbin,
+.dark .markdown-body .katex .mrel,
+.dark .markdown-body .katex .mopen,
+.dark .markdown-body .katex .mclose,
+.dark .markdown-body .katex .mpunct,
+.dark .markdown-body .katex .minner {
+  color: #e4e4e7 !important;
+}
+
+.markdown-body .katex-display > .katex {
+  font-size: 1.2em;
+}
+
+.markdown-body .katex-error {
+  color: #ef4444;
+  font-size: 0.9em;
+}
+
+.dark .markdown-body .katex-error {
+  color: #f87171;
 }
 </style>

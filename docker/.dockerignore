@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Claude Code
+.claude/
+
+# Logs
+logs/
+*.log
+
+# Data
+data/
+*.db
+*.sqlite
+uploads/
+
+# Models (large files)
+models/
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# Docker
+Dockerfile
+Dockerfile.backend
+Dockerfile.frontend
+docker-compose.yml
+.dockerignore
+
+# Git
+.git/
+.gitignore
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.cache/
+
+# Scripts
+scripts/
+start_local.bat
+
+# Example files
+.env.example
+
+# OS
+.DS_Store
+Thumbs.db

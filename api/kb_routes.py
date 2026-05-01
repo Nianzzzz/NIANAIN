@@ -4,6 +4,7 @@
 """
 import os
 import uuid
+import json
 import shutil
 from pathlib import Path
 from typing import List
@@ -298,7 +299,7 @@ def _process_document(doc: KnowledgeBaseDocument, file_path: str):
             "doc_id": doc.id,
             "chunk_text": chunk["chunk_text"][:65535],
             "parent_text": chunk.get("parent_text", "")[:65535],
-            "metadata": str(chunk.get("metadata", {})),
+            "metadata": json.dumps(chunk.get("metadata", {}), ensure_ascii=False)[:4096],
             "child_vector": embeddings[i].tolist()
         })
 

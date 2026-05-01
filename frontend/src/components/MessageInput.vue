@@ -84,7 +84,11 @@ const textareaRef = ref(null)
 const fileInputRef = ref(null)
 const isComposing = ref(false)
 const webSearchEnabled = ref(false)
-const kbEnabled = ref(false)
+const kbEnabled = ref(localStorage.getItem('nianain_kb_enabled') === 'true')
+
+watch(kbEnabled, (val) => {
+  localStorage.setItem('nianain_kb_enabled', val)
+})
 
 const inputText = computed({
   get: () => props.modelValue,

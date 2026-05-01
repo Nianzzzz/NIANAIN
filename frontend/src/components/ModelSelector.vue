@@ -113,13 +113,18 @@ function formatModelName(model) {
     'qwen-turbo': 'Qwen-Turbo', 'qwen-plus': 'Qwen-Plus', 'qwen-long': 'Qwen-Long',
     'deepseek-chat': 'DeepSeek-Chat', 'deepseek-reasoner': 'DeepSeek-Reasoner',
     'deepseek-v4-flash': 'DeepSeek-V4-Flash', 'deepseek-v4-pro': 'DeepSeek-V4-Pro',
-    'deepseek-v3.2': 'DeepSeek-V3.2',
-    'z-ai/glm-5.1': 'GLM-5.1', 'moonshotai/kimi-k2-thinking': 'Kimi-K2-Thinking',
-    'kimi-k2.5': 'Kimi-K2.5', 'minimax-2.7': 'MiniMax-2.7',
     'deepseek-ai/deepseek-v4-flash': 'DeepSeek-V4-Flash (NIM)',
     'deepseek-ai/deepseek-v4-pro': 'DeepSeek-V4-Pro (NIM)',
-    'qwen3.5-122b-a10b': 'Qwen3.5-122B',
-    'nvidia/llama-3.1-nemotron-70b-instruct': 'Llama-3.1-Nemotron'
+    'deepseek-ai/deepseek-v3.2': 'DeepSeek-V3.2 (NIM)',
+    'qwen/qwen3.5-122b-a10b': 'Qwen3.5-122B',
+    'qwen/qwen3.5-397b-a17b': 'Qwen3.5-397B',
+    'z-ai/glm-5.1': 'GLM-5.1', 'z-ai/glm4.7': 'GLM-4.7',
+    'minimaxai/minimax-m2.7': 'MiniMax-M2.7', 'minimaxai/minimax-m2.5': 'MiniMax-M2.5',
+    'moonshotai/kimi-k2.5': 'Kimi-K2.5', 'moonshotai/kimi-k2-thinking': 'Kimi-K2-Thinking',
+    'openai/gpt-oss-20b': 'GPT-OSS-20B',
+    'nvidia/llama-3.1-nemotron-70b-instruct': 'Llama-3.1-Nemotron',
+    'qwen2.5:7b-instruct-q4_K_M': 'Qwen2.5-7B (本地)',
+    'qwen3.5:0.8b': 'Qwen3.5-0.8B (本地)'
   }
   return nameMap[model] || model
 }

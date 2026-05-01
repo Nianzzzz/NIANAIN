@@ -43,15 +43,15 @@ class Settings(BaseSettings):
 
     # ==================== 本地模型路径（绝对路径） ====================
     embedding_model_path: str = Field(
-        default=r"D:\黑马程序员\课堂资料\AI大模型课程(杰哥)\Itcast_qa_system\rag_qa\models\bge-m3",
+        default=r"D:\AI-Models\Embedding\bge-m3",
         description="Embedding 模型本地路径"
     )
     reranker_model_path: str = Field(
-        default=r"D:\黑马程序员\课堂资料\AI大模型课程(杰哥)\Itcast_qa_system\rag_qa\models\bge-reranker-large",
+        default=r"D:\AI-Models\Embedding\bge-reranker-large",
         description="Reranker 模型本地路径"
     )
     segmentation_model_path: str = Field(
-        default=r"D:\黑马程序员\课堂资料\AI大模型课程(杰哥)\Itcast_qa_system\rag_qa\models\nlp_bert_document-segmentation_chinese-base",
+        default=r"D:\AI-Models\Embedding\nlp_bert_document-segmentation_chinese-base",
         description="语义分割模型本地路径"
     )
     bert_base_chinese_path: str = Field(
@@ -68,12 +68,12 @@ class Settings(BaseSettings):
     reranker_model: str = Field(default="BAAI/bge-reranker-v2-m3", description="Reranker 模型名称")
     embedding_device: str = Field(default="cpu", description="Embedding 设备")
 
-    # ==================== Ollama 本地 LLM 配置（已废弃，保留兼容） ====================
+    # ==================== Ollama 本地 LLM 配置 ====================
     ollama_base_url: str = Field(default="http://localhost:11434", description="Ollama 服务地址")
-    ollama_model: str = Field(default="qwen3.5:0.8b", description="Ollama 模型名称")
+    ollama_model: str = Field(default="qwen2.5:7b-instruct-q4_K_M", description="Ollama 默认模型")
     ollama_temperature: float = Field(default=0.7, description="Ollama 温度参数")
-    ollama_timeout: int = Field(default=15, description="Ollama 请求超时（秒）")
-    ollama_enabled: bool = Field(default=False, description="是否启用 Ollama")
+    ollama_timeout: int = Field(default=30, description="Ollama 请求超时（秒）")
+    ollama_enabled: bool = Field(default=True, description="是否启用 Ollama")
 
     # ==================== 云端大模型配置 ====================
     # 阿里云百炼 (Qwen 系列)

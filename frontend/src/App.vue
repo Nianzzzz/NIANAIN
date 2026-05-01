@@ -51,6 +51,7 @@
         @close="settingsModalOpen = false"
         @update:theme="applyTheme"
         @update:default-model="onDefaultModelChange"
+        @update:font-size="applyFontSize"
         @logout="handleLogout"
       />
 
@@ -82,6 +83,13 @@ const isLoggedIn = ref(false)
 const defaultModel = ref(localStorage.getItem('nianain_default_model') || 'qwen-max')
 const currentTheme = ref(localStorage.getItem('nianain_theme') || 'dark')
 
+// 应用字体大小
+function applyFontSize(size) {
+  const sizes = { small: '14px', medium: '16px', large: '18px' }
+  document.documentElement.style.setProperty('--chat-font-size', sizes[size] || '16px')
+}
+applyFontSize(localStorage.getItem('nianain_font_size') || 'medium')
+
 onMounted(async () => {
   applyTheme(localStorage.getItem('nianain_theme') || 'dark')
   if (isAuthenticated()) {
@@ -102,6 +110,9 @@ onMounted(async () => {
 })
 
 function onAuthSuccess(result) {
+  // 清除上一次登录的会话偏好
+  localStorage.removeItem('nianain_kb_enabled')
+  localStorage.removeItem('nianain_selected_model')
   currentUser.value = result.user
   isLoggedIn.value = true
   applyTheme(localStorage.getItem('nianain_theme') || 'dark')
@@ -120,6 +131,9 @@ function handleLogout() {
   currentSessionId.value = null
   Object.keys(messages).forEach(key => delete messages[key])
   rightPanelOpen.value = false
+  // 清除用户会话偏好（重新登录时重置）
+  localStorage.removeItem('nianain_kb_enabled')
+  localStorage.removeItem('nianain_selected_model')
 }
 
 // ========== 主题管理 ==========

@@ -6,8 +6,10 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-12345678}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-nianain}
+    ports:
+      - "3307:3306"
     volumes:
-      - D:/mysql_data:/var/lib/mysql
+      - mysql_data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
@@ -85,10 +87,12 @@ services:
 
   backend:
     build:
-      context: .
-      dockerfile: Dockerfile.backend
+      context: ..
+      dockerfile: docker/Dockerfile.backend
     container_name: nianain-backend
     restart: unless-stopped
+    env_file:
+      - ../.env
     depends_on:
       mysql:
         condition: service_healthy
@@ -106,18 +110,20 @@ services:
       REDIS_PORT: 6379
       MILVUS_HOST: milvus
       MILVUS_PORT: 19530
-      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
-      JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_change_this}
+      EMBEDDING_MODEL_PATH: /models/bge-m3
+      RERANKER_MODEL_PATH: /models/bge-reranker-large
+      SEGMENTATION_MODEL_PATH: /models/nlp_bert_document-segmentation_chinese-base
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_ENABLED: "true"
+    volumes:
+      - "${EMBEDDING_MODEL_DIR:-D:/AI-Models/Embedding}:/models:ro"
     ports:
       - "8001:8001"
 
   frontend:
     build:
-      context: .
-      dockerfile: Dockerfile.frontend
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
     container_name: nianain-frontend
     restart: unless-stopped
     depends_on:
@@ -126,6 +132,7 @@ services:
       - "80:80"
 
 volumes:
+  mysql_data:
   redis_data:
   etcd_data:
   minio_data:

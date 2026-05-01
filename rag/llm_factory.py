@@ -1,11 +1,14 @@
 """
 LLM 工厂模块
 支持多云端模型动态切换：阿里云百炼、DeepSeek、NVIDIA NIM
+支持本地 Ollama 模型
 """
 import time
 import asyncio
 import threading
-from typing import Optional, Dict, Any, List
+import urllib.request
+import json as _json
+from typing import Optional, Dict, Any, List, Set
 from dataclasses import dataclass
 from core.config import settings
 
@@ -42,15 +45,27 @@ def _check_nvidia_rate_limit() -> Optional[str]:
 
 # ==================== NVIDIA 模型提醒 ====================
 NVIDIA_WARNING = """⚠️ NVIDIA NIM 模型使用提醒：
-• NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索
-• 上下文长度有限，不适合长文档问答
 • 每分钟最多调用 5 次"""
+
+
+def _discover_ollama_models() -> Set[str]:
+    """动态发现 Ollama 已安装的模型"""
+    if not settings.ollama_enabled:
+        return set()
+    try:
+        url = f"{settings.ollama_base_url}/api/tags"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = _json.loads(resp.read())
+            return {m["name"] for m in data.get("models", [])}
+    except Exception:
+        return set()
 
 
 class LLMFactory:
     """
     大模型工厂
-    根据 model_name 动态实例化不同的云端模型
+    根据 model_name 动态实例化不同的云端模型和本地 Ollama 模型
     """
 
     # 阿里云百炼支持的模型
@@ -69,25 +84,36 @@ class LLMFactory:
 
     # NVIDIA NIM 支持的模型（使用 LangChain ChatNVIDIA）
     NVIDIA_MODELS = {
+        "qwen/qwen3.5-122b-a10b",
+        "qwen/qwen3.5-397b-a17b",
         "z-ai/glm-5.1",
+        "z-ai/glm4.7",
+        "minimaxai/minimax-m2.7",
+        "minimaxai/minimax-m2.5",
+        "moonshotai/kimi-k2.5",
         "moonshotai/kimi-k2-thinking",
-        "kimi-k2.5",
-        "minimax-2.7",
-        "qwen3.5-122b-a10b",
-        "deepseek-v3.2",
-        "nvidia/llama-3.1-nemotron-70b-instruct"
+        "openai/gpt-oss-20b",
+        "nvidia/llama-3.1-nemotron-70b-instruct",
     }
 
     # NVIDIA 托管的 DeepSeek 模型（使用原生 OpenAI 格式，绕过 LangChain）
     NVIDIA_DEEPSEEK_MODELS = {
         "deepseek-ai/deepseek-v4-flash",
         "deepseek-ai/deepseek-v4-pro",
+        "deepseek-ai/deepseek-v3.2",
     }
 
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
+    # Ollama 本地模型（动态发现）
+    OLLAMA_MODELS: Set[str] = set()
+
     def __init__(self):
         self._clients: Dict[str, Any] = {}
+        # 启动时发现 Ollama 模型
+        LLMFactory.OLLAMA_MODELS = _discover_ollama_models()
+        if LLMFactory.OLLAMA_MODELS:
+            print(f"[LLMFactory] 发现 Ollama 模型: {LLMFactory.OLLAMA_MODELS}")
 
     @staticmethod
     def is_nvidia_model(model_name: str) -> bool:
@@ -111,6 +137,12 @@ class LLMFactory:
         """判断是否为阿里云百炼模型"""
         return model_name.lower().strip() in LLMFactory.DASHSCOPE_MODELS
 
+    @staticmethod
+    def is_ollama_model(model_name: str) -> bool:
+        """判断是否为 Ollama 本地模型"""
+        mn = model_name.lower().strip()
+        return mn in LLMFactory.OLLAMA_MODELS or mn == settings.ollama_model.lower()
+
     def get_llm(self, model_name: str, **kwargs):
         """
         根据模型名称获取对应的 LLM 实例
@@ -132,6 +164,8 @@ class LLMFactory:
             return self._create_nvidia_deepseek_llm(model_name, **kwargs)
         elif model_name in self.NVIDIA_MODELS:
             return self._create_nvidia_llm(model_name, **kwargs)
+        elif self.is_ollama_model(model_name):
+            return self._create_ollama_llm(model_name, **kwargs)
         else:
             print(f"[LLMFactory] 未知模型 '{model_name}'，默认使用阿里云百炼")
             return self._create_dashscope_llm("qwen-max", **kwargs)
@@ -237,6 +271,32 @@ class LLMFactory:
             print(f"[LLMFactory] 创建 NVIDIA 模型失败: {e}")
             raise
 
+    def _create_ollama_llm(self, model_name: str, **kwargs):
+        """创建 Ollama 本地 LLM (OpenAI 兼容模式)"""
+        import openai
+
+        temperature = kwargs.get("temperature", settings.ollama_temperature)
+        timeout = kwargs.get("timeout", settings.ollama_timeout)
+
+        # Docker 内用 host.docker.internal 访问宿主机，本地用 localhost
+        base_url = settings.ollama_base_url
+        if base_url == "http://localhost:11434":
+            # 尝试 Docker 内部地址
+            import socket
+            try:
+                socket.create_connection(("host.docker.internal", 11434), timeout=1)
+                base_url = "http://host.docker.internal:11434"
+            except OSError:
+                pass  # 不在 Docker 内，用 localhost
+
+        client = openai.AsyncOpenAI(
+            base_url=f"{base_url}/v1",
+            api_key="ollama",  # Ollama 不需要真实 key
+            timeout=float(timeout),
+        )
+        print(f"[LLMFactory] 创建 Ollama 模型: {model_name} ({base_url})")
+        return {"client": client, "model": model_name, "type": "ollama"}
+
     async def generate(
         self,
         model_name: str,
@@ -276,10 +336,56 @@ class LLMFactory:
         # 构建 prompt
         prompt = self._build_prompt(query, context)
 
+        # Ollama 本地模型：使用原生 OpenAI 格式
+        if self.is_ollama_model(model_name):
+            print(f"[LLMFactory] Ollama 非流式调用: {model_name}")
+
+            openai_messages = [
+                {"role": "system", "content": system_prompt or self._get_default_system_prompt()},
+                {"role": "user", "content": prompt}
+            ]
+
+            llm_info = self._create_ollama_llm(model_name, **kwargs)
+            client = llm_info["client"]
+
+            try:
+                response = await asyncio.wait_for(
+                    client.chat.completions.create(
+                        model=model_name,
+                        messages=openai_messages,
+                        temperature=settings.ollama_temperature,
+                    ),
+                    timeout=float(settings.ollama_timeout)
+                )
+
+                latency = (time.time() - start_time) * 1000
+                content = response.choices[0].message.content or ""
+
+                return LLMResponse(
+                    content=content,
+                    model=f"ollama/{model_name}",
+                    tokens_used=response.usage.total_tokens if response.usage else 0,
+                    latency_ms=latency
+                )
+
+            except (asyncio.TimeoutError, TimeoutError):
+                return LLMResponse(
+                    content=f"请求超时：Ollama 模型 '{model_name}' 响应时间超过 {settings.ollama_timeout} 秒，请稍后重试。",
+                    model=model_name,
+                    latency_ms=(time.time() - start_time) * 1000
+                )
+            except Exception as e:
+                error_msg = str(e)
+                print(f"[LLMFactory] Ollama 生成失败: {error_msg}")
+                return LLMResponse(
+                    content=f"Ollama 生成出错: {error_msg}",
+                    model=model_name,
+                    latency_ms=(time.time() - start_time) * 1000
+                )
+
         # NVIDIA DeepSeek 模型：使用原生 OpenAI 格式（绕过 LangChain）
         if self.is_nvidia_deepseek_model(model_name):
             import openai
-            import asyncio
             print(f"[LLMFactory] NVIDIA DeepSeek 非流式调用: {model_name}")
 
             openai_messages = [
@@ -363,7 +469,6 @@ class LLMFactory:
         messages.append(("human", prompt))
 
         try:
-            import asyncio
             # 设置超时
             response = await asyncio.wait_for(
                 llm.ainvoke(messages), timeout=55.0
@@ -374,9 +479,9 @@ class LLMFactory:
             content = response.content if hasattr(response, 'content') else str(response)
 
             reasoning_content = None
-            if hasattr(response, 'additional_kwargs'):
+            if hasattr(response, 'additional_kwargs') and response.additional_kwargs:
                 reasoning_content = response.additional_kwargs.get('reasoning_content')
-            if hasattr(response, 'response_metadata'):
+            if hasattr(response, 'response_metadata') and response.response_metadata:
                 reasoning_content = reasoning_content or response.response_metadata.get('reasoning_content')
 
             # NVIDIA 模型标记
@@ -384,11 +489,15 @@ class LLMFactory:
             if self.is_nvidia_model(model_name) and reasoning_content:
                 final_model = model_name + " (思考)"
 
+            # 安全获取 token 使用量
+            usage = getattr(response, 'usage_metadata', None) or {}
+            tokens_used = usage.get('total_tokens', 0) if isinstance(usage, dict) else 0
+
             return LLMResponse(
                 content=content,
                 reasoning_content=reasoning_content,
                 model=final_model,
-                tokens_used=getattr(response, 'usage_metadata', {}).get('total_tokens', 0) or 0,
+                tokens_used=tokens_used,
                 latency_ms=latency
             )
 
@@ -453,9 +562,31 @@ class LLMFactory:
         is_nvidia_chat = model_name.lower().strip() in self.NVIDIA_MODELS
         is_nvidia_ds = self.is_nvidia_deepseek_model(model_name)
         is_dashscope = self.is_dashscope_model(model_name)
+        is_ollama = self.is_ollama_model(model_name)
 
         try:
-            if is_nvidia_chat:
+            if is_ollama:
+                # Ollama 本地模型：OpenAI 兼容格式流式调用
+                import openai
+                print(f"[LLMFactory] Ollama 流式调用: {model_name}")
+
+                llm_info = self._create_ollama_llm(model_name, **kwargs)
+                client = llm_info["client"]
+
+                stream = await client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    temperature=settings.ollama_temperature,
+                    stream=True,
+                )
+
+                async for chunk in stream:
+                    delta = chunk.choices[0].delta if chunk.choices else None
+                    if delta and delta.content:
+                        yield {"type": "token", "content": delta.content}
+                    await asyncio.sleep(0)
+
+            elif is_nvidia_chat:
                 # NVIDIA 原生模型使用 ChatNVIDIA astream
                 llm = self.get_llm(model_name, **kwargs)
                 async for chunk in llm.astream(messages):
@@ -544,11 +675,22 @@ class LLMFactory:
             return ""
 
         context_parts = []
+        total_len = 0
+        max_total = 4000  # 总上下文上限，避免超出模型窗口
+
         for doc in docs:
+            # 优先使用 parent_text（父块，内容更完整）
             text = doc.get("parent_text") or doc.get("chunk_text", "")
-            summary = text.strip()[:500]
-            if len(text) > 500:
-                summary += "..."
+            text = text.strip()
+
+            # 动态截断：剩余配额内尽量多给
+            remaining = max_total - total_len
+            if remaining <= 0:
+                break
+            if len(text) > remaining:
+                text = text[:remaining] + "..."
+
+            total_len += len(text)
 
             metadata = doc.get("metadata", {})
             if isinstance(metadata, str):
@@ -560,14 +702,14 @@ class LLMFactory:
             source = metadata.get("source", "未知来源") if isinstance(metadata, dict) else "未知来源"
             file_name = metadata.get("file_name", source) if isinstance(metadata, dict) else source
 
-            context_parts.append(f"来自文档《{file_name}》的参考内容：\n{summary}\n")
+            context_parts.append(f"来自文档《{file_name}》的参考内容：\n{text}\n")
 
         return "\n---\n".join(context_parts)
 
     def _build_prompt(self, query: str, context: str) -> str:
         """构建用户 prompt（有上下文用 RAG 模板，无上下文用对话模板）"""
         if context:
-            return f"""基于以下参考文档，回答用户的问题。
+            return f"""请基于以下参考文档回答用户的问题。参考文档可能包含与问题直接相关或间接相关的内容，请综合分析后给出完整、准确的回答。
 
 【参考文档】
 {context}
@@ -576,10 +718,11 @@ class LLMFactory:
 {query}
 
 【回答要求】
-1. 只基于提供的参考文档回答，不要编造信息
-2. 如果文档中没有相关信息，请明确说明
-3. 回答要准确、简洁、专业
-4. 如需引用原文，请标注来源
+1. 优先从参考文档中提取相关信息来回答
+2. 如果文档中有相关内容但不够完整，可以结合文档信息和你的知识给出完整回答
+3. 如果文档中完全没有相关信息，请明确说明"参考文档中未找到相关信息"，然后基于你的知识简要回答
+4. 回答要准确、结构清晰、通俗易懂
+5. 如需引用原文，请标注来源文档
 
 请给出回答："""
         else:
@@ -610,8 +753,13 @@ def get_llm_factory() -> LLMFactory:
 
 def get_available_models() -> Dict[str, List[str]]:
     """获取可用模型列表"""
-    return {
+    models = {
         "阿里云百炼": list(LLMFactory.DASHSCOPE_MODELS),
         "DeepSeek": list(LLMFactory.DEEPSEEK_MODELS),
-        "NVIDIA NIM (仅对话)": sorted(LLMFactory.NVIDIA_MODELS | LLMFactory.NVIDIA_DEEPSEEK_MODELS)
+        "NVIDIA NIM": sorted(LLMFactory.NVIDIA_MODELS | LLMFactory.NVIDIA_DEEPSEEK_MODELS),
     }
+    # 动态获取 Ollama 模型列表
+    ollama_models = _discover_ollama_models()
+    if ollama_models:
+        models["Ollama (本地)"] = sorted(ollama_models)
+    return models

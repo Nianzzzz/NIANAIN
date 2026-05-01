@@ -42,7 +42,8 @@ body {
 
 /* --- Markdown 深度优化 (GPT/Gemini 风格) --- */
 .markdown-body {
-  @apply leading-7 text-[16px] text-zinc-800 dark:text-zinc-200 font-medium;
+  @apply leading-7 text-zinc-800 dark:text-zinc-200 font-medium;
+  font-size: var(--chat-font-size, 16px);
   letter-spacing: -0.003em;
 }
 

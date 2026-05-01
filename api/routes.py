@@ -4,6 +4,7 @@ NIANAIN API 路由
 """
 import json
 import time
+import asyncio
 from typing import Optional, List
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, status, Depends
@@ -240,8 +241,8 @@ async def three_tier_defense(
 
             sources.append({
                 "type": "rag",
-                "chunk_text": doc.get("chunk_text", "")[:300],
-                "parent_text": doc.get("parent_text", "")[:300],
+                "chunk_text": doc.get("chunk_text", "")[:500],
+                "parent_text": doc.get("parent_text", "")[:500],
                 "source": metadata.get("source", "unknown"),
                 "file_name": metadata.get("file_name", ""),
                 "file_path": metadata.get("file_path", ""),
@@ -368,8 +369,6 @@ async def ask_question(
             )
 
             answer = llm_response.content
-            if is_nvidia:
-                answer = "> ⚠️ NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索。每分钟最多 5 次调用。\n\n" + answer
 
             # FAQ 自动添加检测
             await _check_faq_auto_add(request.question, answer)
@@ -431,8 +430,6 @@ async def ask_question_stream(
     流式问答接口（SSE）
     逐 token 返回生成内容
     """
-    import asyncio
-
     async def event_generator():
         question = request.question.strip()
 
@@ -445,7 +442,7 @@ async def ask_question_stream(
             intent_router = get_intent_router_singleton()
             intent = intent_router.predict_intent(request.question)
 
-            if is_nvidia or not request.kb_enabled:
+            if not request.kb_enabled:
                 intent = "chat"
 
             # KB 开启时强制走 RAG 检索
@@ -458,12 +455,6 @@ async def ask_question_stream(
             if intent == "chat":
                 llm_factory = get_llm_factory_singleton()
                 system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。如果获取到联网搜索结果，请基于搜索结果简洁回答。"
-
-                # NVIDIA 模型：流式输出提醒信息
-                if is_nvidia:
-                    warning = "> ⚠️ NVIDIA 模型仅支持对话模式，不支持 RAG 上下文检索。每分钟最多 5 次调用。\n\n"
-                    for i, char in enumerate(warning):
-                        yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
 
                 # 联网搜索
                 context_docs = []
@@ -486,33 +477,88 @@ async def ask_question_stream(
                 yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
             else:
                 # RAG 检索 + 流式生成
-                result = await three_tier_defense(
-                    query=request.question,
-                    model_name=request.model_name or "qwen-max",
-                    use_hyde=request.use_hyde,
-                    use_rerank=request.use_rerank,
-                    top_k=request.top_k,
-                    web_search=request.web_search
-                )
+                # 先检查缓存和FAQ（不含 LLM 生成）
+                from database.redis_client import get_redis_client
+                from database.mysql_client import get_mysql_client
+                import logging
+                logger = logging.getLogger(__name__)
 
-                # 发送检索信息
-                yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': result.get('sources', []), 'cache_hit': result['cache_hit'], 'faq_hit': result['faq_hit']})}\n\n"
+                cache_hit = False
+                faq_hit = False
+                cached_answer = None
+                faq_result = None
 
-                # 如果缓存命中或FAQ命中，直接返回答案
-                if result['cache_hit'] or result['faq_hit']:
-                    answer = result['answer']
+                # 第一级：Redis 缓存
+                try:
+                    redis_client = get_redis_client()
+                    cached_result = redis_client.get_cached_answer(request.question)
+                    if cached_result:
+                        cache_hit = True
+                        if isinstance(cached_result, str):
+                            cached_answer = json.loads(cached_result)
+                        else:
+                            cached_answer = cached_result
+                except Exception as e:
+                    logger.warning(f"Redis 缓存查询失败: {e}")
+
+                # 第二级：MySQL FAQ
+                if not cache_hit:
+                    try:
+                        mysql_client = get_mysql_client()
+                        faq_result = mysql_client.find_faq_by_exact_match(request.question)
+                        if faq_result:
+                            faq_hit = True
+                    except Exception as e:
+                        logger.warning(f"MySQL FAQ 查询失败: {e}")
+
+                # 缓存或FAQ命中：直接返回
+                if cache_hit or faq_hit:
+                    answer = cached_answer.get("answer", "") if cached_answer else faq_result.get("answer", "")
+                    sources = cached_answer.get("sources", []) if cached_answer else [{"type": "faq", "id": faq_result["id"]}]
+                    yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources, 'cache_hit': cache_hit, 'faq_hit': faq_hit})}\n\n"
                     for i, char in enumerate(answer):
                         yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
                         await asyncio.sleep(0.01)
-                    yield f"data: {json.dumps({'type': 'end', 'model_used': result.get('model_used', 'rule')})}\n\n"
+                    yield f"data: {json.dumps({'type': 'end', 'model_used': 'cache' if cache_hit else 'faq'})}\n\n"
                 else:
-                    # 深度 RAG：真实流式生成
+                    # 第三级：RAG 检索（不含 LLM 生成）
+                    retriever = get_retriever_singleton()
+                    rewritten_query, retrieved_docs = retriever.retrieve(query=request.question)
+
+                    # 联网搜索合并
+                    if request.web_search or not retrieved_docs:
+                        from rag.web_search import tavily_search, format_search_results_as_docs
+                        web_results = await tavily_search(request.question)
+                        if web_results:
+                            web_docs = format_search_results_as_docs(web_results)
+                            retrieved_docs = retrieved_docs + web_docs
+
+                    # 构建来源列表
+                    sources = []
+                    for doc in retrieved_docs:
+                        metadata = doc.get("metadata", {})
+                        if isinstance(metadata, str):
+                            try:
+                                metadata = json.loads(metadata)
+                            except:
+                                metadata = {}
+                        if not isinstance(metadata, dict):
+                            metadata = {}
+                        sources.append({
+                            "type": "rag",
+                            "chunk_text": doc.get("chunk_text", "")[:500],
+                            "parent_text": doc.get("parent_text", "")[:500],
+                            "source": metadata.get("source", "unknown"),
+                            "file_name": metadata.get("file_name", ""),
+                            "file_path": metadata.get("file_path", ""),
+                            "doc_id": doc.get("doc_id", None),
+                            "score": doc.get("rerank_score", doc.get("score", 0))
+                        })
+
+                    yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources, 'cache_hit': False, 'faq_hit': False})}\n\n"
+
+                    # 流式 LLM 生成（只调用一次）
                     llm_factory = get_llm_factory_singleton()
-
-                    # 从 result 获取检索到的文档
-                    retrieved_docs = result.get("retrieved_docs", [])
-                    yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': result.get('sources', []), 'cache_hit': False, 'faq_hit': False})}\n\n"
-
                     idx = 0
                     async for chunk in llm_factory.generate_stream(
                         model_name=request.model_name or "qwen-max",
