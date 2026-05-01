@@ -36,6 +36,9 @@ venv/
 *.swo
 *~
 
+# Claude Code
+.claude/
+
 # Logs
 logs/
 *.log
@@ -44,6 +47,7 @@ logs/
 data/
 *.db
 *.sqlite
+uploads/
 
 # Models (large files)
 models/
@@ -54,6 +58,8 @@ models/
 
 # Docker
 Dockerfile
+Dockerfile.backend
+Dockerfile.frontend
 docker-compose.yml
 .dockerignore
 
@@ -61,10 +67,17 @@ docker-compose.yml
 .git/
 .gitignore
 
-# Frontend node_modules
+# Frontend
 frontend/node_modules/
 frontend/dist/
 frontend/.cache/
+
+# Scripts
+scripts/
+start_local.bat
+
+# Example files
+.env.example
 
 # OS
 .DS_Store

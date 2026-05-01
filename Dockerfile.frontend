@@ -1,10 +1,14 @@
 # NIANAIN Frontend Dockerfile (multi-stage build)
+# syntax=docker/dockerfile:1
 FROM node:22-alpine AS builder
 
 WORKDIR /app/frontend
 
 COPY frontend/package.json ./
-RUN npm install --legacy-peer-deps
+
+# 用 npm 缓存加速重复构建
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --legacy-peer-deps
 
 COPY frontend/ ./
 RUN npm run build

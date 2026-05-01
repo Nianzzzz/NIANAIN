@@ -11,31 +11,84 @@
 
 ## 快速启动
 
-### 1. 环境准备
+### 方式一：Docker 一键部署（推荐）
 
-确保本地已安装：
-- Python 3.11+
-- MySQL 8.0+
-- Redis
-- Milvus 2.3+
+#### 1. 环境准备
 
-### 2. 配置环境变量
+确保已安装 Docker 和 Docker Compose。
 
-复制 `.env.example` 为 `.env`，填入 API Key：
+#### 2. 配置环境变量
 
 ```bash
 cp .env.example .env
 ```
 
-编辑 `.env`：
+编辑 `.env`，填入你的 API Key：
+
 ```env
-DASHSCOPE_API_KEY=your_key_here
-DEEPSEEK_API_KEY=your_key_here
-NVIDIA_API_KEY=your_key_here
-JWT_SECRET=your_secret_key
+# 阿里云百炼 API
+DASHSCOPE_API_KEY=your_dashscope_api_key_here
+
+# DeepSeek API
+DEEPSEEK_API_KEY=your_deepseek_api_key_here
+
+# NVIDIA API
+NVIDIA_API_KEY=your_nvidia_api_key_here
+
+# JWT 密钥（生产环境请修改为强密钥）
+JWT_SECRET=your_jwt_secret_key_here
 ```
 
-### 3. 启动服务
+#### 3. 启动服务
+
+```bash
+# 构建并启动（后台运行）
+docker-compose up --build -d
+
+# 查看启动状态
+docker-compose ps
+
+# 查看日志
+docker-compose logs -f backend
+```
+
+#### 4. 访问
+
+- 前端页面: http://localhost
+- 后端 API: http://localhost:8001
+- API 文档: http://localhost:8001/docs
+
+#### 5. 停止服务
+
+```bash
+# 停止并保留数据
+docker-compose down
+
+# 停止并删除数据（慎用）
+docker-compose down -v
+```
+
+---
+
+### 方式二：本地开发
+
+#### 1. 环境准备
+
+- Python 3.11+
+- Node.js 18+
+- MySQL 8.0+
+- Redis
+- Milvus 2.3+
+
+#### 2. 配置环境变量
+
+```bash
+cp .env.example .env
+```
+
+编辑 `.env`，配置本地数据库连接和 API Key。
+
+#### 3. 启动服务
 
 **Windows:**
 ```bash
@@ -52,42 +105,33 @@ cd frontend
 npm run dev
 ```
 
-### 4. 访问
+#### 4. 访问
 
+- 前端页面: http://localhost:5174
 - 后端 API: http://localhost:8001
 - API 文档: http://localhost:8001/docs
-- 前端页面: http://localhost:5174
 
-## Docker 部署（可选）
-
-```bash
-# 构建并启动
-docker-compose up --build -d
-
-# 查看日志
-docker-compose logs -f backend
-
-# 停止
-docker-compose down
-```
+---
 
 ## 项目结构
 
 ```
 NIANAIN/
-├── backend/               # FastAPI 后端
-│   ├── api/              # API 路由和认证
-│   ├── core/             # 配置管理
-│   ├── database/         # 数据库模型和客户端
-│   └── rag/              # RAG 核心模块
-├── frontend/             # Vue 3 前端
+├── api/                   # API 路由和认证
+├── core/                  # 配置管理
+├── database/              # 数据库模型和客户端
+├── rag/                   # RAG 核心模块
+├── frontend/              # Vue 3 前端
 │   └── src/
-│       ├── components/   # 组件
-│       └── api.js        # API 调用
-├── data/                 # 知识库文档
-├── logs/                 # 日志文件
-├── docker-compose.yml    # Docker 配置
-└── requirements.txt      # Python 依赖
+│       ├── components/    # 组件
+│       └── api.js         # API 调用
+├── data/                  # 知识库文档
+├── scripts/               # 辅助脚本
+├── docker-compose.yml     # Docker 配置
+├── Dockerfile.backend     # 后端镜像
+├── Dockerfile.frontend    # 前端镜像
+├── nginx.conf             # Nginx 配置
+└── requirements.txt       # Python 依赖
 ```
 
 ## API 接口
@@ -124,6 +168,7 @@ NIANAIN/
 - **向量数据库**: Milvus
 - **缓存**: Redis
 - **数据库**: MySQL
+- **容器化**: Docker + Docker Compose
 
 ## License
 
