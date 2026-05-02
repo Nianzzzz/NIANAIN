@@ -161,10 +161,10 @@ export async function askQuestion(question, modelName = 'qwen-max') {
  * @param {Object} callbacks - { onToken, onDone, onEnd, onError }
  * @returns {Promise<void>}
  */
-export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = false, callbacks = {}) {
+export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = false, callbacks = {}, signal = null, history = []) {
   const { onToken, onDone, onEnd, onError } = callbacks
 
-  const response = await fetch(`${API_BASE_URL}/ask/stream`, {
+  const fetchOptions = {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify({
@@ -174,9 +174,13 @@ export async function askQuestionStream(question, modelName = 'qwen-max', webSea
       use_rerank: true,
       top_k: 5,
       web_search: webSearch,
-      kb_enabled: kbEnabled
+      kb_enabled: kbEnabled,
+      history: history
     })
-  })
+  }
+  if (signal) fetchOptions.signal = signal
+
+  const response = await fetch(`${API_BASE_URL}/ask/stream`, fetchOptions)
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
@@ -191,37 +195,42 @@ export async function askQuestionStream(question, modelName = 'qwen-max', webSea
   const decoder = new TextDecoder()
   let buffer = ''
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
 
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
 
-    for (const line of lines) {
-      if (line.startsWith('data: ')) {
-        try {
-          const data = JSON.parse(line.slice(6))
-          switch (data.type) {
-            case 'done':
-              onDone?.(data)
-              break
-            case 'token':
-              onToken?.(data)
-              break
-            case 'end':
-              onEnd?.(data)
-              break
-            case 'error':
-              onError?.(data)
-              break
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try {
+            const data = JSON.parse(line.slice(6))
+            switch (data.type) {
+              case 'done':
+                onDone?.(data)
+                break
+              case 'token':
+                onToken?.(data)
+                break
+              case 'end':
+                onEnd?.(data)
+                break
+              case 'error':
+                onError?.(data)
+                break
+            }
+          } catch {
+            // skip malformed JSON lines
           }
-        } catch {
-          // skip malformed JSON lines
         }
       }
     }
+  } catch (e) {
+    if (e.name === 'AbortError') return // 用户主动停止，静默退出
+    throw e
   }
 }
 

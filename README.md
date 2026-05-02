@@ -5,14 +5,18 @@
 ## 功能特性
 
 - **多模型支持**：阿里云百炼（Qwen）、DeepSeek、NVIDIA NIM、Ollama 本地模型动态切换
+- **流式逐字输出**：SSE 实时流式返回，支持中途停止生成
+- **实时 Markdown 渲染**：流式输出过程中实时渲染 Markdown、代码高亮、数学公式（KaTeX）
+- **对话上下文记忆**：多轮对话自动携带历史上下文，切换模型后仍保持记忆
 - **三级防线检索**：Redis 缓存 → MySQL FAQ → Milvus 混合向量检索
 - **完整 RAG 链路**：HyDE 假设性文档改写 → BGE-M3 稠密+稀疏混合召回 → BGE-Reranker 精排
 - **父子块检索**：子块用于向量检索，命中后溯源父块作为 LLM 上下文，兼顾精度与完整性
+- **联网搜索增强**：Tavily 联网搜索 + LLM Query 改写 + 多 Query 并发去重，结果以序号标注引用
+- **知识库管理**：文档上传、自动分块、向量化入库，支持 .md .txt .pdf .docx
+- **笔记系统**：Markdown 笔记编辑与管理，支持导入知识库
 - **用户认证**：JWT Token 鉴权，支持注册/登录
-- **知识库管理**：文档上传、自动分块、向量化入库
-- **笔记系统**：Markdown 笔记编辑与管理
-- **联网搜索**：可选 Tavily 联网搜索增强回答
 - **思考过程展示**：支持思考模型（如 Kimi-K2-Thinking）的推理过程折叠展示
+- **主题与个性化**：深色/浅色主题切换、字体大小调节、默认模型设置
 
 ## 技术栈
 
@@ -259,6 +263,8 @@ npm run dev
 | `OLLAMA_ENABLED` | 是否启用 Ollama | true |
 | `EMBEDDING_MODEL_PATH` | Embedding 模型路径 | - |
 | `RERANKER_MODEL_PATH` | Reranker 模型路径 | - |
+| `SEGMENTATION_MODEL_PATH` | 语义分割模型路径 | - |
+| `EMBEDDING_MODEL_DIR` | Docker 模型挂载源目录 | D:/AI-Models/Embedding |
 
 ## License
 

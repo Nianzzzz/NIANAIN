@@ -60,6 +60,7 @@
               <MessageBubble
                 :message="msg"
                 :is-loading="idx === messages.length - 1 && msg.role === 'assistant' && isLoading"
+                :is-streaming="idx === messages.length - 1 && msg.role === 'assistant' && isStreaming"
               />
             </div>
           </div>
@@ -110,8 +111,10 @@
     <MessageInput
       v-model="inputText"
       :disabled="isLoading"
+      :is-streaming="isStreaming"
       :placeholder="inputPlaceholder"
       @send="handleSend"
+      @stop="$emit('stop')"
       @upload="(file) => $emit('upload', file)"
     />
   </div>
@@ -128,13 +131,14 @@ const props = defineProps({
   title: { type: String, default: '新对话' },
   messages: { type: Array, default: () => [] },
   isLoading: { type: Boolean, default: false },
+  isStreaming: { type: Boolean, default: false },
   lastResponseTime: { type: Number, default: null },
   inputPlaceholder: { type: String, default: '输入您的问题，Enter 发送...' },
   user: { type: Object, default: null },
   activePanel: { type: String, default: '' }
 })
 
-const emit = defineEmits(['send', 'toggle-right-panel', 'logout', 'upload', 'open-kb', 'open-notes', 'open-settings'])
+const emit = defineEmits(['send', 'stop', 'toggle-right-panel', 'logout', 'upload', 'open-kb', 'open-notes', 'open-settings'])
 
 const inputText = ref('')
 const messagesContainer = ref(null)

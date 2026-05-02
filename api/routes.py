@@ -5,7 +5,7 @@ NIANAIN API 路由
 import json
 import time
 import asyncio
-from typing import Optional, List
+from typing import Optional, List, Dict
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, status, Depends
 from fastapi.responses import StreamingResponse
@@ -29,6 +29,7 @@ class AskRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20, description="召回数量")
     web_search: bool = Field(default=False, description="是否启用联网搜索")
     kb_enabled: bool = Field(default=True, description="是否启用知识库检索")
+    history: Optional[List[Dict[str, str]]] = Field(default=None, description="对话历史 [{role, content}]")
 
 
 class AskResponse(BaseModel):
@@ -449,27 +450,31 @@ async def ask_question_stream(
             if request.kb_enabled and intent == "chat":
                 intent = "rag"
 
-            # 发送意图
-            yield f"data: {json.dumps({'type': 'done', 'intent': intent})}\n\n"
-
             if intent == "chat":
                 llm_factory = get_llm_factory_singleton()
-                system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。如果获取到联网搜索结果，请基于搜索结果简洁回答。"
+                system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。如果获取到联网搜索结果，请基于搜索结果简洁回答。引用来源时使用方括号序号如 [1]、[2]，不要直接粘贴网址。"
 
-                # 联网搜索
+                # 联网搜索（先改写 query 再搜索）
                 context_docs = []
+                sources = []
                 if request.web_search:
-                    from rag.web_search import tavily_search, format_search_results_as_docs
-                    web_results = await tavily_search(request.question)
+                    from rag.web_search import rewrite_search_queries, tavily_search, format_search_results_as_docs
+                    search_queries = await rewrite_search_queries(request.question)
+                    web_results = await tavily_search(search_queries)
                     if web_results:
                         context_docs = format_search_results_as_docs(web_results)
+                        for i, r in enumerate(web_results):
+                            sources.append({"type": "web", "file_name": r.get("title", ""), "source": r.get("url", ""), "score": r.get("score", 0)})
+
+                yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources})}\n\n"
 
                 idx = 0
                 async for chunk in llm_factory.generate_stream(
                     model_name=request.model_name or "qwen-max",
                     query=request.question,
                     context_docs=context_docs,
-                    system_prompt=system_prompt
+                    system_prompt=system_prompt,
+                    history=request.history
                 ):
                     yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
                     idx += 1
@@ -525,10 +530,11 @@ async def ask_question_stream(
                     retriever = get_retriever_singleton()
                     rewritten_query, retrieved_docs = retriever.retrieve(query=request.question)
 
-                    # 联网搜索合并
+                    # 联网搜索合并（先改写 query 再搜索）
                     if request.web_search or not retrieved_docs:
-                        from rag.web_search import tavily_search, format_search_results_as_docs
-                        web_results = await tavily_search(request.question)
+                        from rag.web_search import rewrite_search_queries, tavily_search, format_search_results_as_docs
+                        search_queries = await rewrite_search_queries(request.question)
+                        web_results = await tavily_search(search_queries)
                         if web_results:
                             web_docs = format_search_results_as_docs(web_results)
                             retrieved_docs = retrieved_docs + web_docs
@@ -563,7 +569,8 @@ async def ask_question_stream(
                     async for chunk in llm_factory.generate_stream(
                         model_name=request.model_name or "qwen-max",
                         query=request.question,
-                        context_docs=retrieved_docs
+                        context_docs=retrieved_docs,
+                        history=request.history
                     ):
                         yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
                         idx += 1

@@ -258,6 +258,7 @@ async def get_document_chunks(
 
 def _process_document(doc: KnowledgeBaseDocument, file_path: str):
     """处理文档：加载、分块、向量化存储"""
+    from datetime import datetime
     from rag.chunker import SemanticChunker
     from core.config import settings
     from database.milvus_client import get_milvus_client
@@ -281,6 +282,9 @@ def _process_document(doc: KnowledgeBaseDocument, file_path: str):
         })
         all_chunks.extend(chunks)
 
+    if not all_chunks:
+        raise ValueError("文档分块结果为空，请检查文档内容")
+
     # 向量化并存入 Milvus
     from sentence_transformers import SentenceTransformer
     import torch
@@ -292,6 +296,13 @@ def _process_document(doc: KnowledgeBaseDocument, file_path: str):
     embeddings = model.encode(texts, normalize_embeddings=True)
 
     milvus = get_milvus_client()
+    # 确保 collection 存在
+    milvus.create_collection_if_not_exists(
+        settings.milvus_collection,
+        dimension=len(embeddings[0]),
+        description="NIANAIN RAG Knowledge Base"
+    )
+
     entities = []
     for i, chunk in enumerate(all_chunks):
         entities.append({
@@ -306,3 +317,4 @@ def _process_document(doc: KnowledgeBaseDocument, file_path: str):
     milvus.insert(settings.milvus_collection, entities)
 
     doc.chunk_count = len(all_chunks)
+    doc.processed_at = datetime.now()

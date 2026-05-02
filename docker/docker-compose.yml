@@ -117,6 +117,7 @@ services:
       OLLAMA_ENABLED: "true"
     volumes:
       - "${EMBEDDING_MODEL_DIR:-D:/AI-Models/Embedding}:/models:ro"
+      - "../data:/app/data:ro"
     ports:
       - "8001:8001"
 

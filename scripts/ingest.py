@@ -118,14 +118,14 @@ def main():
 
     try:
         from database.models import User, UserRole
-        admin = session.query(User).filter(User.role == UserRole.ADMIN).first()
+        admin = session.query(User).filter(User.username == "admin").first()
         if not admin:
             # 创建默认管理员
-            from werkzeug.security import generate_password_hash
+            from api.auth import get_password_hash
             admin = User(
                 username="admin",
                 email="admin@nianain.com",
-                password_hash=generate_password_hash("admin123"),
+                password_hash=get_password_hash("admin123"),
                 nickname="管理员",
                 role=UserRole.ADMIN,
             )
@@ -133,6 +133,10 @@ def main():
             session.flush()
             print(f"  [USER] 创建默认管理员 (id={admin.id})")
         else:
+            if admin.role != UserRole.ADMIN:
+                admin.role = UserRole.ADMIN
+                session.flush()
+                print(f"  [USER] 已将 {admin.username} 升级为管理员")
             print(f"  [USER] 使用管理员: {admin.username} (id={admin.id})")
 
         user_id = admin.id

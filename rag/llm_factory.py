@@ -167,8 +167,9 @@ class LLMFactory:
         elif self.is_ollama_model(model_name):
             return self._create_ollama_llm(model_name, **kwargs)
         else:
-            print(f"[LLMFactory] 未知模型 '{model_name}'，默认使用阿里云百炼")
-            return self._create_dashscope_llm("qwen-max", **kwargs)
+            # 未知模型兜底尝试 Ollama
+            print(f"[LLMFactory] 未知模型 '{model_name}'，尝试作为 Ollama 模型")
+            return self._create_ollama_llm(model_name, **kwargs)
 
     def _create_dashscope_llm(self, model_name: str, **kwargs):
         """创建阿里云百炼 LLM (OpenAI 兼容模式)"""
@@ -337,7 +338,15 @@ class LLMFactory:
         prompt = self._build_prompt(query, context)
 
         # Ollama 本地模型：使用原生 OpenAI 格式
-        if self.is_ollama_model(model_name):
+        is_ollama = self.is_ollama_model(model_name)
+        if not is_ollama and not any([
+            self.is_dashscope_model(model_name),
+            self.is_deepseek_model(model_name),
+            self.is_nvidia_model(model_name),
+        ]):
+            print(f"[LLMFactory] 未知云端模型 '{model_name}'，尝试作为 Ollama 模型调用")
+            is_ollama = True
+        if is_ollama:
             print(f"[LLMFactory] Ollama 非流式调用: {model_name}")
 
             openai_messages = [
@@ -530,10 +539,14 @@ class LLMFactory:
         query: str,
         context_docs: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
         **kwargs
     ):
         """
         流式生成回答（使用原生 OpenAI 客户端实现真流式）
+
+        Args:
+            history: 对话历史 [{"role": "user"|"assistant", "content": "..."}]
 
         Yields:
             dict: {"type": "token"|"reasoning", "content": str}
@@ -556,13 +569,26 @@ class LLMFactory:
             messages.append({"role": "system", "content": system_prompt})
         else:
             messages.append({"role": "system", "content": self._get_default_system_prompt()})
+
+        # 插入对话历史（只保留最近 10 轮，避免超出上下文窗口）
+        if history:
+            for msg in history[-20:]:  # 最近 20 条消息 = 10 轮对话
+                if msg.get("role") in ("user", "assistant") and msg.get("content"):
+                    messages.append({"role": msg["role"], "content": msg["content"]})
+
         messages.append({"role": "user", "content": prompt})
 
         is_nvidia = self.is_nvidia_model(model_name)
         is_nvidia_chat = model_name.lower().strip() in self.NVIDIA_MODELS
         is_nvidia_ds = self.is_nvidia_deepseek_model(model_name)
         is_dashscope = self.is_dashscope_model(model_name)
+        is_deepseek = self.is_deepseek_model(model_name)
         is_ollama = self.is_ollama_model(model_name)
+
+        # 兜底：如果模型不属于任何已知云端，尝试当作 Ollama 模型
+        if not any([is_ollama, is_nvidia, is_dashscope, is_deepseek]):
+            print(f"[LLMFactory] 未知云端模型 '{model_name}'，尝试作为 Ollama 模型调用")
+            is_ollama = True
 
         try:
             if is_ollama:
@@ -624,7 +650,7 @@ class LLMFactory:
                         yield {"type": "token", "content": delta.content}
                     await asyncio.sleep(0)
             else:
-                # DashScope / DeepSeek：使用原生 OpenAI 客户端流式调用
+                # DashScope / DeepSeek：使用原生 OpenAI 客户端流式调用（含断线重试）
                 import openai
 
                 if is_dashscope:
@@ -634,28 +660,37 @@ class LLMFactory:
                     base_url = settings.deepseek_base_url
                     api_key = settings.deepseek_api_key
 
-                client = openai.AsyncOpenAI(
-                    base_url=base_url,
-                    api_key=api_key,
-                    timeout=60.0,
-                )
-
                 temperature = kwargs.get("temperature", 0.7)
                 max_tokens = kwargs.get("max_tokens", 8192)
 
-                stream = await client.chat.completions.create(
-                    model=model_name,
-                    messages=messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    stream=True,
-                )
-
-                async for chunk in stream:
-                    delta = chunk.choices[0].delta if chunk.choices else None
-                    if delta and delta.content:
-                        yield {"type": "token", "content": delta.content}
-                        await asyncio.sleep(0)
+                max_retries = 2
+                for attempt in range(max_retries + 1):
+                    try:
+                        client = openai.AsyncOpenAI(
+                            base_url=base_url,
+                            api_key=api_key,
+                            timeout=120.0,
+                        )
+                        stream = await client.chat.completions.create(
+                            model=model_name,
+                            messages=messages,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            stream=True,
+                        )
+                        async for chunk in stream:
+                            delta = chunk.choices[0].delta if chunk.choices else None
+                            if delta and delta.content:
+                                yield {"type": "token", "content": delta.content}
+                            await asyncio.sleep(0)
+                        break  # 正常结束，退出重试循环
+                    except Exception as stream_err:
+                        err_str = str(stream_err).lower()
+                        if attempt < max_retries and ("incomplete" in err_str or "chunked" in err_str or "connection" in err_str or "timeout" in err_str):
+                            print(f"[LLMFactory] 流式连接中断 (attempt {attempt+1}/{max_retries+1}): {stream_err}，重试中...")
+                            await asyncio.sleep(1)
+                            continue
+                        raise
 
         except Exception as e:
             error_msg = str(e)

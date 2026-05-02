@@ -57,7 +57,12 @@
               <FileText class="w-4 h-4 text-zinc-500 flex-shrink-0" />
               <div class="flex-1 min-w-0">
                 <p class="text-sm text-zinc-700 dark:text-zinc-300 truncate">{{ doc.title || doc.name || doc.filename }}</p>
-                <p class="text-xs text-zinc-400 dark:text-zinc-600">{{ formatDocSize(doc.size) }} · {{ formatDocTime(doc.created_at) }}</p>
+                <p class="text-xs text-zinc-400 dark:text-zinc-600">
+                  {{ formatDocSize(doc.file_size || doc.size) }} · {{ formatDocTime(doc.created_at) }}
+                  <span v-if="doc.status === 'failed'" class="text-red-400 ml-1" :title="doc.error_message">· 导入失败</span>
+                  <span v-else-if="doc.status === 'completed'" class="text-emerald-500 ml-1">· {{ doc.chunk_count || 0 }} 块</span>
+                  <span v-else-if="doc.status === 'pending'" class="text-amber-400 ml-1">· 处理中</span>
+                </p>
               </div>
               <ChevronRight class="w-4 h-4 text-zinc-600 transition-transform" :class="{ 'rotate-90': expandedDoc === doc.id }" />
               <button
@@ -71,6 +76,7 @@
             <!-- 父子块详情 -->
             <div v-if="expandedDoc === doc.id" class="ml-4 mb-2 border-l-2 border-violet-400 dark:border-violet-600 pl-4 space-y-4 max-h-[28rem] overflow-y-auto">
               <div v-if="chunksLoading" class="text-xs text-zinc-500 py-2">加载中...</div>
+              <div v-else-if="currentChunksData?.error" class="text-xs text-red-400 py-2">查询失败: {{ currentChunksData.error }}</div>
               <div v-else-if="!currentChunksData || currentChunksData.total_parents === 0" class="text-xs text-zinc-500 py-2">暂无切块数据</div>
               <div v-else>
                 <div class="text-xs text-zinc-400 mb-2">
@@ -141,9 +147,15 @@ async function doUpload(file) {
   uploadSuccess.value = false
   uploadError.value = false
   try {
-    await uploadDocument(file)
-    uploadSuccess.value = true
-    setTimeout(() => { uploadSuccess.value = false; uploadingFile.value = null }, 4000)
+    const result = await uploadDocument(file)
+    if (result.status === 'failed') {
+      uploadError.value = true
+      console.error('Upload processing failed:', result.error_message)
+      setTimeout(() => { uploadError.value = false; uploadingFile.value = null }, 6000)
+    } else {
+      uploadSuccess.value = true
+      setTimeout(() => { uploadSuccess.value = false; uploadingFile.value = null }, 4000)
+    }
     await loadDocs()
   } catch (e) {
     uploadError.value = true

@@ -109,7 +109,7 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { User, Bot, Brain, ChevronDown, Cpu, Copy, Check } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
@@ -123,6 +123,10 @@ const props = defineProps({
     required: true
   },
   isLoading: {
+    type: Boolean,
+    default: false
+  },
+  isStreaming: {
     type: Boolean,
     default: false
   }
@@ -186,9 +190,48 @@ md.use(texmath, {
   }
 })
 
-const renderedContent = computed(() => {
-  if (!props.message.content) return ''
-  return md.render(props.message.content)
+// 流式阶段节流渲染 markdown：每 100ms 最多渲染一次
+const renderedContent = ref('')
+let renderTimer = null
+
+// 将 [1] [2] 等引用转为带悬浮提示的元素
+function attachSourceRefs(html) {
+  const sources = props.message.sources
+  if (!sources || !sources.length) return html
+  return html.replace(/\[(\d+)\]/g, (match, num) => {
+    const idx = parseInt(num) - 1
+    const src = sources[idx]
+    if (!src) return match
+    const url = src.source || src.file_path || ''
+    const title = src.file_name || src.title || '来源'
+    if (!url) return match
+    return `<a class="source-ref" href="${url}" target="_blank" rel="noopener noreferrer" title="${title}">[${num}]</a>`
+  })
+}
+
+function doRender() {
+  const raw = props.message.content ? md.render(props.message.content) : ''
+  renderedContent.value = props.message.sources?.length ? attachSourceRefs(raw) : raw
+}
+
+watch(() => props.message.content, () => {
+  if (props.isStreaming) {
+    if (renderTimer) return
+    renderTimer = setTimeout(() => {
+      renderTimer = null
+      doRender()
+    }, 100)
+  } else {
+    doRender()
+  }
+}, { immediate: true })
+
+// 流式结束时做一次最终渲染
+watch(() => props.isStreaming, (val) => {
+  if (!val) {
+    if (renderTimer) { clearTimeout(renderTimer); renderTimer = null }
+    doRender()
+  }
 })
 
 const renderedReasoning = computed(() => {
@@ -409,5 +452,35 @@ function formatModelName(model) {
 
 .dark .markdown-body .katex-error {
   color: #f87171;
+}
+
+/* 来源引用样式 */
+.source-ref {
+  display: inline;
+  font-size: 0.7em;
+  vertical-align: super;
+  color: #7c3aed;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0 1px;
+  border-bottom: 1px dotted #7c3aed;
+  text-decoration: none;
+}
+
+.dark .source-ref {
+  color: #a78bfa;
+  border-bottom-color: #a78bfa;
+}
+
+.source-ref:hover {
+  color: #6d28d9;
+  background: rgba(139, 92, 246, 0.1);
+  border-radius: 3px;
+  text-decoration: none;
+}
+
+.dark .source-ref:hover {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.15);
 }
 </style>

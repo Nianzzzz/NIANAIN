@@ -31,16 +31,18 @@
         :title="currentSession?.title || '新对话'"
         :messages="currentMessages"
         :is-loading="isLoading"
+        :is-streaming="isStreaming"
         :last-response-time="lastResponseTime"
         :user="currentUser"
-  :active-panel="activePanel"
+        :active-panel="activePanel"
         @send="handleSend"
+        @stop="stopGenerating"
         @toggle-right-panel="toggleRightPanel"
         @logout="handleLogout"
         @upload="handleUploadDoc"
-  @open-kb="openKnowledgeBase"
-  @open-notes="openNotes"
-  @open-settings="openSettings"
+        @open-kb="openKnowledgeBase"
+        @open-notes="openNotes"
+        @open-settings="openSettings"
       />
 
       <!-- 右侧面板（知识库） -->
@@ -231,13 +233,30 @@ const isLoading = ref(false)
 const lastResponseTime = ref(null)
 
 function createNewChat() {
+  // 清除当前没有消息的空会话
+  if (currentSessionId.value && (!messages[currentSessionId.value] || messages[currentSessionId.value].length === 0)) {
+    const idx = sessions.value.findIndex(s => s.id === currentSessionId.value)
+    if (idx !== -1) {
+      sessions.value.splice(idx, 1)
+      delete messages[currentSessionId.value]
+    }
+  }
   const newId = Date.now()
   sessions.value.unshift({ id: newId, title: '新对话' })
   messages[newId] = []
   currentSessionId.value = newId
+  persistHistory()
 }
 
 function selectSession(id) {
+  // 切换前清除当前没有消息的空会话
+  if (currentSessionId.value && currentSessionId.value !== id && (!messages[currentSessionId.value] || messages[currentSessionId.value].length === 0)) {
+    const idx = sessions.value.findIndex(s => s.id === currentSessionId.value)
+    if (idx !== -1) {
+      sessions.value.splice(idx, 1)
+      delete messages[currentSessionId.value]
+    }
+  }
   currentSessionId.value = id
 }
 
@@ -273,28 +292,15 @@ function restoreHistory() {
 }
 
 // ========== 消息处理 ==========
-// 客户端流式缓冲区：逐字释放，实现打字机效果
-let streamQueue = []
-let streamTimer = null
+const isStreaming = ref(false)
+let abortController = null
 
-function startStreamRender(targetMsg) {
-  if (streamTimer) return
-  streamTimer = setInterval(() => {
-    if (streamQueue.length > 0) {
-      targetMsg.content += streamQueue.shift()
-    } else {
-      clearInterval(streamTimer)
-      streamTimer = null
-    }
-  }, 25)
-}
-
-function flushStream(targetMsg) {
-  if (streamTimer) { clearInterval(streamTimer); streamTimer = null }
-  if (streamQueue.length > 0) {
-    targetMsg.content += streamQueue.join('')
-    streamQueue = []
+function stopGenerating() {
+  if (abortController) {
+    abortController.abort()
+    abortController = null
   }
+  isStreaming.value = false
 }
 
 async function handleSend(text, selectedModel, webSearch = false, kbEnabled = false) {
@@ -304,44 +310,60 @@ async function handleSend(text, selectedModel, webSearch = false, kbEnabled = fa
   const userMsg = { role: 'user', content: text }
   messages[currentSessionId.value].push(userMsg)
 
+  // 更新会话标题
   if (currentSession.value?.title === '新对话') {
     currentSession.value.title = text.slice(0, 20) + (text.length > 20 ? '...' : '')
   }
 
   const assistantMsg = { role: 'assistant', content: '', sources: [] }
-  messages[currentSessionId.value].push(assistantMsg)
+  const msgList = messages[currentSessionId.value]
+  msgList.push(assistantMsg)
+  // 从 reactive 数组取回 proxy 引用，修改属性才能触发 Vue 响应式更新
+  const msgRef = msgList[msgList.length - 1]
 
   isLoading.value = true
+  isStreaming.value = true
+  abortController = new AbortController()
   const startTime = performance.now()
+
+  // 构建对话历史（排除当前刚添加的 user + assistant 消息）
+  const sessionMsgs = messages[currentSessionId.value] || []
+  const history = sessionMsgs.slice(0, -2)
+    .filter(m => m.role === 'user' || m.role === 'assistant')
+    .filter(m => m.content)
+    .map(m => ({ role: m.role, content: m.content }))
 
   try {
     await askQuestionStream(text, model, webSearch, kbEnabled, {
       onToken(data) {
-        for (const ch of data.content) streamQueue.push(ch)
-        startStreamRender(assistantMsg)
+        msgRef.content += data.content
       },
       onDone(data) {
-        if (data.sources) assistantMsg.sources = data.sources
-        assistantMsg.intent = data.intent
+        if (data.sources) msgRef.sources = data.sources
+        msgRef.intent = data.intent
       },
       onEnd(data) {
-        flushStream(assistantMsg)
-        assistantMsg.model_used = data.model_used || model
+        msgRef.model_used = data.model_used || model
         lastResponseTime.value = performance.now() - startTime
       },
       onError(data) {
-        flushStream(assistantMsg)
-        assistantMsg.content = data.content || '流式输出错误'
+        msgRef.content = data.content || '流式输出错误'
       }
-    })
+    }, abortController.signal, history)
   } catch (error) {
-    flushStream(assistantMsg)
-    assistantMsg.content = `抱歉，发生错误：${error.message || '未知错误'}`
-    if (error.message && error.message.includes('登录已过期')) {
-      handleLogout()
+    if (error.name === 'AbortError') {
+      if (!msgRef.content) msgRef.content = '（已停止生成）'
+    } else {
+      const errMsg = `抱歉，发生错误：${error.message || '未知错误'}`
+      msgRef.content = msgRef.content ? msgRef.content + '\n\n' + errMsg : errMsg
+      if (error.message && error.message.includes('登录已过期')) {
+        handleLogout()
+      }
     }
   } finally {
     isLoading.value = false
+    isStreaming.value = false
+    abortController = null
     persistHistory()
   }
 }

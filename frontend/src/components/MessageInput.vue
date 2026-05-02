@@ -46,8 +46,17 @@
             </button>
           </div>
 
-          <!-- 右侧发送按钮 -->
+          <!-- 右侧：停止/发送按钮 -->
           <button
+            v-if="isStreaming"
+            @click="$emit('stop')"
+            class="p-1.5 rounded-xl bg-red-600 text-white hover:bg-red-500 hover:scale-105 active:scale-95 shadow-lg shadow-red-600/30 transition-all"
+            title="停止生成"
+          >
+            <Square class="w-4 h-4" />
+          </button>
+          <button
+            v-else
             @click="handleSend"
             :disabled="!canSend || disabled"
             class="p-1.5 rounded-xl transition-all"
@@ -70,15 +79,16 @@
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
-import { Upload, ArrowUp, Globe, Database } from 'lucide-vue-next'
+import { Upload, ArrowUp, Globe, Database, Square } from 'lucide-vue-next'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
+  isStreaming: { type: Boolean, default: false },
   placeholder: { type: String, default: '输入您的问题...' }
 })
 
-const emit = defineEmits(['update:modelValue', 'send', 'upload'])
+const emit = defineEmits(['update:modelValue', 'send', 'stop', 'upload'])
 
 const textareaRef = ref(null)
 const fileInputRef = ref(null)

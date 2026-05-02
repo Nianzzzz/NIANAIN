@@ -220,7 +220,7 @@ class SemanticChunker(ParentChildChunker):
     def _split_into_parent_chunks(self, text: str) -> List[str]:
         """按句子边界 + 父块大小切分"""
         # 优先尝试使用 BERT 模型进行语义切分
-        if self.model is not None and self._tokenizer is None:
+        if self.model is not None and self._tokenizer is not None:
             try:
                 return self._semantic_split(text)
             except Exception as e:
