@@ -162,7 +162,7 @@ export async function askQuestion(question, modelName = 'qwen-max') {
  * @returns {Promise<void>}
  */
 export async function askQuestionStream(question, modelName = 'qwen-max', webSearch = false, kbEnabled = false, callbacks = {}, signal = null, history = []) {
-  const { onToken, onDone, onEnd, onError } = callbacks
+  const { onToken, onDone, onEnd, onError, onSuggestions } = callbacks
 
   const fetchOptions = {
     method: 'POST',
@@ -214,6 +214,9 @@ export async function askQuestionStream(question, modelName = 'qwen-max', webSea
                 break
               case 'token':
                 onToken?.(data)
+                break
+              case 'suggestions':
+                onSuggestions?.(data)
                 break
               case 'end':
                 onEnd?.(data)

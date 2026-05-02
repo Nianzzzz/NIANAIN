@@ -61,6 +61,7 @@
                 :message="msg"
                 :is-loading="idx === messages.length - 1 && msg.role === 'assistant' && isLoading"
                 :is-streaming="idx === messages.length - 1 && msg.role === 'assistant' && isStreaming"
+                @suggestion-click="handleSend($event)"
               />
             </div>
           </div>
@@ -138,7 +139,7 @@ const props = defineProps({
   activePanel: { type: String, default: '' }
 })
 
-const emit = defineEmits(['send', 'stop', 'toggle-right-panel', 'logout', 'upload', 'open-kb', 'open-notes', 'open-settings'])
+const emit = defineEmits(['send', 'stop', 'toggle-right-panel', 'logout', 'upload', 'open-kb', 'open-notes', 'open-settings', 'suggestion-click'])
 
 const inputText = ref('')
 const messagesContainer = ref(null)

@@ -90,6 +90,24 @@
                     ></span>
                   </button>
                 </div>
+
+                <!-- 学习建议 -->
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-sm text-zinc-700 dark:text-zinc-300">学习建议</p>
+                    <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">回答完成后自动生成后续学习建议</p>
+                  </div>
+                  <button
+                    @click="suggestionsEnabled = !suggestionsEnabled"
+                    class="relative w-10 h-5 rounded-full transition-colors duration-200"
+                    :class="suggestionsEnabled ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'"
+                  >
+                    <span
+                      class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200"
+                      :class="{ 'translate-x-5': suggestionsEnabled }"
+                    ></span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -252,6 +270,7 @@ const themeOptions = [
 const theme = ref(localStorage.getItem('nianain_theme') || 'dark')
 const defaultModel = ref(localStorage.getItem('nianain_default_model') || 'qwen-max')
 const showMessageNav = ref(localStorage.getItem('nianain_show_message_nav') !== 'false') // 默认开启
+const suggestionsEnabled = ref(localStorage.getItem('nianain_suggestions') !== 'false') // 默认开启
 const fontSize = ref(localStorage.getItem('nianain_font_size') || 'medium')
 
 const fontSizeOptions = [
@@ -282,6 +301,12 @@ watch(defaultModel, (val) => {
 watch(showMessageNav, (val) => {
   localStorage.setItem('nianain_show_message_nav', val)
   window.dispatchEvent(new CustomEvent('settings-changed', { detail: { showMessageNav: val } }))
+})
+
+// 持久化学习建议设置
+watch(suggestionsEnabled, (val) => {
+  localStorage.setItem('nianain_suggestions', val)
+  window.dispatchEvent(new CustomEvent('settings-changed', { detail: { suggestionsEnabled: val } }))
 })
 
 // 持久化字体大小

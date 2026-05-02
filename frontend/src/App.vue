@@ -342,6 +342,11 @@ async function handleSend(text, selectedModel, webSearch = false, kbEnabled = fa
         if (data.sources) msgRef.sources = data.sources
         msgRef.intent = data.intent
       },
+      onSuggestions(data) {
+        if (localStorage.getItem('nianain_suggestions') !== 'false') {
+          msgRef.suggestions = data.items || []
+        }
+      },
       onEnd(data) {
         msgRef.model_used = data.model_used || model
         lastResponseTime.value = performance.now() - startTime

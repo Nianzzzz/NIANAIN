@@ -104,6 +104,21 @@
           <span>{{ copied ? '已复制' : '复制' }}</span>
         </button>
       </div>
+
+      <!-- 后续学习建议 -->
+      <div
+        v-if="message.role === 'assistant' && !isStreaming && message.suggestions?.length"
+        class="mt-3 flex flex-wrap gap-2"
+      >
+        <button
+          v-for="(s, i) in message.suggestions"
+          :key="i"
+          @click="emit('suggestion-click', s)"
+          class="text-xs px-3 py-1.5 bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400 rounded-full border border-violet-200 dark:border-violet-800 hover:bg-violet-100 dark:hover:bg-violet-900/40 transition-colors cursor-pointer"
+        >
+          {{ s }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -131,6 +146,8 @@ const props = defineProps({
     default: false
   }
 })
+
+const emit = defineEmits(['suggestion-click'])
 
 const isReasoningExpanded = ref(true)
 const expandedSourceIdx = ref(-1)

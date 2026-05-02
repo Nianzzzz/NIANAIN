@@ -422,6 +422,42 @@ async def ask_question(
         )
 
 
+SUGGESTION_PROMPT = """根据用户的问题和助手的回答，生成 2-3 条简短的后续学习建议。
+建议应该引导用户深入理解相关知识，可以是：深入追问某个概念、要求举例说明、询问相关知识点、要求对比总结。
+
+用户问题：{question}
+助手回答：{answer}
+
+直接输出 JSON 数组，不要其他内容：["建议1", "建议2"]"""
+
+
+async def _generate_suggestions(question: str, answer: str) -> list:
+    """用轻量模型生成后续学习建议"""
+    try:
+        from rag.llm_factory import LLMFactory
+        factory = LLMFactory()
+        prompt = SUGGESTION_PROMPT.format(
+            question=question[:200],
+            answer=answer[:600]
+        )
+        response = await asyncio.wait_for(
+            factory.generate("qwen-turbo", prompt, [], system_prompt="你是一个学习引导助手。只输出JSON数组，不要其他内容。"),
+            timeout=8
+        )
+        text = response.content.strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        items = json.loads(text)
+        if isinstance(items, list) and all(isinstance(s, str) for s in items):
+            return [s.strip() for s in items if s.strip()][:3]
+    except Exception:
+        pass
+    return []
+
+
 @router.post("/ask/stream")
 async def ask_question_stream(
     request: AskRequest,
@@ -469,6 +505,7 @@ async def ask_question_stream(
                 yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources})}\n\n"
 
                 idx = 0
+                full_answer = ""
                 async for chunk in llm_factory.generate_stream(
                     model_name=request.model_name or "qwen-max",
                     query=request.question,
@@ -476,9 +513,13 @@ async def ask_question_stream(
                     system_prompt=system_prompt,
                     history=request.history
                 ):
+                    full_answer += chunk.get("content", "")
                     yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
                     idx += 1
 
+                suggestions = await _generate_suggestions(request.question, full_answer)
+                if suggestions:
+                    yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
             else:
                 # RAG 检索 + 流式生成
@@ -524,6 +565,9 @@ async def ask_question_stream(
                     for i, char in enumerate(answer):
                         yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
                         await asyncio.sleep(0.01)
+                    suggestions = await _generate_suggestions(request.question, answer)
+                    if suggestions:
+                        yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'end', 'model_used': 'cache' if cache_hit else 'faq'})}\n\n"
                 else:
                     # 第三级：RAG 检索（不含 LLM 生成）
@@ -566,14 +610,19 @@ async def ask_question_stream(
                     # 流式 LLM 生成（只调用一次）
                     llm_factory = get_llm_factory_singleton()
                     idx = 0
+                    full_answer = ""
                     async for chunk in llm_factory.generate_stream(
                         model_name=request.model_name or "qwen-max",
                         query=request.question,
                         context_docs=retrieved_docs,
                         history=request.history
                     ):
+                        full_answer += chunk.get("content", "")
                         yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
                         idx += 1
+                    suggestions = await _generate_suggestions(request.question, full_answer)
+                    if suggestions:
+                        yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
 
         except Exception as e:
