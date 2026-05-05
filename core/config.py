@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     mysql_host: str = Field(default="localhost", description="MySQL 地址")
     mysql_port: int = Field(default=3306, description="MySQL 端口")
     mysql_user: str = Field(default="root", description="MySQL 用户名")
-    mysql_password: str = Field(default="12345678", description="MySQL 密码")
+    mysql_password: str = Field(default="", description="MySQL 密码")
     mysql_database: str = Field(default="nianain", description="数据库名称")
     mysql_pool_size: int = Field(default=10, description="连接池大小")
     mysql_pool_recycle: int = Field(default=3600, description="连接回收时间")
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     tavily_max_results: int = Field(default=5, description="Tavily 最大搜索结果数")
 
     # JWT 鉴权
-    jwt_secret: str = Field(default="your_jwt_secret_key_change_this_in_production", description="JWT 密钥")
+    jwt_secret: str = Field(default="", description="JWT 密钥（必须在 .env 中设置）")
     jwt_algorithm: str = Field(default="HS256", description="JWT 算法")
     jwt_expire_hours: int = Field(default=24, description="JWT 过期时间（小时）")
 
@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     app_name: str = Field(default="NIANAIN", description="应用名称")
     app_version: str = Field(default="2.0.0", description="应用版本")
     debug: bool = Field(default=False, description="调试模式")
+    cors_origins: str = Field(default="*", description="CORS 允许的来源（逗号分隔，* 表示全部）")
 
     # ==================== RAG 策略配置 ====================
     top_k: int = Field(default=5, description="召回文档数量")

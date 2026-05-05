@@ -7,6 +7,23 @@ import numpy as np
 from core.config import settings
 from database.milvus_client import get_milvus_client
 
+# ==================== 共享 Embedding 模型单例 ====================
+_shared_embedding_model = None
+
+
+def get_shared_embedding_model():
+    """获取共享的 BGE-M3 Embedding 模型（单例，避免重复加载 ~2GB）"""
+    global _shared_embedding_model
+    if _shared_embedding_model is None:
+        from sentence_transformers import SentenceTransformer
+        print(f"[SharedEmbedding] 加载 BGE-M3 模型: {settings.embedding_model_path}")
+        _shared_embedding_model = SentenceTransformer(
+            settings.embedding_model_path,
+            device=settings.embedding_device
+        )
+        print("[SharedEmbedding] BGE-M3 模型加载成功")
+    return _shared_embedding_model
+
 
 class HyDERewriter:
     """
@@ -16,27 +33,11 @@ class HyDERewriter:
 
     def __init__(self, model_path: str = None):
         self.model_path = model_path or settings.embedding_model_path
-        self._model = None
 
     @property
     def model(self):
-        """懒加载 BGE-M3 模型"""
-        if self._model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-                print(f"[HyDERewriter] 从本地加载 Embedding 模型: {self.model_path}")
-
-                # 直接使用本地绝对路径
-                self._model = SentenceTransformer(
-                    self.model_path,
-                    device=settings.embedding_device
-                )
-                print("[HyDERewriter] BGE-M3 模型加载成功")
-            except Exception as e:
-                print(f"[HyDERewriter] 模型加载失败: {e}")
-                raise
-
-        return self._model
+        """使用共享的 BGE-M3 模型单例"""
+        return get_shared_embedding_model()
 
     def rewrite(self, query: str) -> str:
         """
@@ -140,23 +141,11 @@ class MultiVectorRetriever:
         self.sparse_threshold = settings.sparse_threshold
         self.milvus_client = get_milvus_client()
         self.hyde_rewriter = HyDERewriter()
-        self._sparse_model = None
 
     @property
     def sparse_model(self):
-        """懒加载 BGE-M3 稀疏模型"""
-        if self._sparse_model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-                print(f"[MultiVectorRetriever] 加载 BGE-M3 稀疏模型: {settings.embedding_model_path}")
-                self._sparse_model = SentenceTransformer(
-                    settings.embedding_model_path,
-                    device=settings.embedding_device
-                )
-                print("[MultiVectorRetriever] BGE-M3 稀疏模型加载成功")
-            except Exception as e:
-                print(f"[MultiVectorRetriever] 稀疏模型加载失败: {e}")
-        return self._sparse_model
+        """使用共享的 BGE-M3 模型单例"""
+        return get_shared_embedding_model()
 
     def retrieve(
         self,
@@ -224,39 +213,39 @@ class MultiVectorRetriever:
     def sparse_retrieve(self, query: str, dense_candidates: List[Dict] = None) -> List[Dict[str, Any]]:
         """
         BGE-M3 稀疏向量召回（词权重匹配）
-        需要 BGEM3Model 支持 return_sparse=True，普通 SentenceTransformer 不支持
+        批量编码所有候选文档，避免 N+1 模型推理
         """
         if not dense_candidates:
             return []
 
         try:
-            # 尝试使用 BGE-M3 稀疏模式
-            query_sparse = self.sparse_model.encode(
-                [query],
+            # 批量编码：query + 所有候选文档一次性推理
+            chunks = [doc.get("chunk_text", "") for doc in dense_candidates]
+            valid_indices = [i for i, c in enumerate(chunks) if c.strip()]
+            if not valid_indices:
+                return []
+
+            all_texts = [query] + [chunks[i] for i in valid_indices]
+            all_sparse = self.sparse_model.encode(
+                all_texts,
                 return_dense=False,
                 return_sparse=True
             )["sparse_embedding"]
-            if not query_sparse or len(query_sparse) == 0:
+
+            if not all_sparse or len(all_sparse) < len(all_texts):
                 return []
 
-            sparse_results = []
-            for doc in dense_candidates:
-                chunk = doc.get("chunk_text", "")
-                if not chunk.strip():
-                    continue
+            query_sparse = all_sparse[0]
+            doc_sparse_list = all_sparse[1:]
 
-                doc_sparse = self.sparse_model.encode(
-                    [chunk],
-                    return_dense=False,
-                    return_sparse=True
-                )["sparse_embedding"]
+            sparse_results = []
+            for idx, doc_sparse in zip(valid_indices, doc_sparse_list):
                 if not doc_sparse or len(doc_sparse) == 0:
                     continue
-
                 sparse_score = self._compute_sparse_similarity(query_sparse, doc_sparse)
                 if sparse_score >= self.sparse_threshold:
                     sparse_results.append({
-                        **doc,
+                        **dense_candidates[idx],
                         "score": float(sparse_score),
                         "retrieval_type": "sparse"
                     })
@@ -265,7 +254,6 @@ class MultiVectorRetriever:
             return sparse_results
 
         except Exception as e:
-            # SentenceTransformer 不支持 return_sparse 等情况，静默跳过
             if "return_sparse" not in str(e):
                 print(f"[MultiVectorRetriever] BGE-M3 稀疏检索失败: {e}")
             return []

@@ -85,6 +85,18 @@ class ModelsResponse(BaseModel):
 
 router = APIRouter()
 
+
+def _parse_metadata(metadata) -> dict:
+    """安全解析 metadata（可能是 str/dict/None）"""
+    if isinstance(metadata, dict):
+        return metadata
+    if isinstance(metadata, str):
+        try:
+            return json.loads(metadata)
+        except (json.JSONDecodeError, ValueError):
+            return {}
+    return {}
+
 # ==================== RAG 模块单例 ====================
 _intent_router = None
 _retriever = None
@@ -184,8 +196,8 @@ async def three_tier_defense(
                     query,
                     {"answer": faq_result["answer"], "sources": [{"type": "faq", "id": faq_result["id"]}]}
                 )
-            except:
-                pass
+            except Exception as e:
+                logger.warning(f"FAQ 结果缓存失败: {e}")
 
             return {
                 "answer": faq_result["answer"],
@@ -206,8 +218,8 @@ async def three_tier_defense(
         retriever = get_retriever_singleton()
         llm_factory = get_llm_factory_singleton()
 
-        # 1. 检索相关文档
-        rewritten_query, retrieved_docs = retriever.retrieve(query=query)
+        # 1. 检索相关文档（to_thread 避免 HyDE 同步 HTTP 阻塞事件循环）
+        rewritten_query, retrieved_docs = await asyncio.to_thread(retriever.retrieve, query=query)
 
         # 2. 联网搜索：开启时与RAG结果合并，检索为空时强制兜底
         if web_search or not retrieved_docs:
@@ -231,15 +243,7 @@ async def three_tier_defense(
         # 3. 构建来源列表（含溯源字段）
         sources = []
         for doc in retrieved_docs:
-            metadata = doc.get("metadata", {})
-            if isinstance(metadata, str):
-                try:
-                    metadata = json.loads(metadata)
-                except:
-                    metadata = {}
-            if not isinstance(metadata, dict):
-                metadata = {}
-
+            metadata = _parse_metadata(doc.get("metadata"))
             sources.append({
                 "type": "rag",
                 "chunk_text": doc.get("chunk_text", "")[:500],
@@ -434,8 +438,7 @@ SUGGESTION_PROMPT = """根据用户的问题和助手的回答，生成 2-3 条�
 async def _generate_suggestions(question: str, answer: str) -> list:
     """用轻量模型生成后续学习建议"""
     try:
-        from rag.llm_factory import LLMFactory
-        factory = LLMFactory()
+        factory = get_llm_factory_singleton()
         prompt = SUGGESTION_PROMPT.format(
             question=question[:200],
             answer=answer[:600]
@@ -453,7 +456,7 @@ async def _generate_suggestions(question: str, answer: str) -> list:
         items = json.loads(text)
         if isinstance(items, list) and all(isinstance(s, str) for s in items):
             return [s.strip() for s in items if s.strip()][:3]
-    except Exception:
+    except (json.JSONDecodeError, asyncio.TimeoutError, Exception):
         pass
     return []
 
@@ -562,17 +565,19 @@ async def ask_question_stream(
                     answer = cached_answer.get("answer", "") if cached_answer else faq_result.get("answer", "")
                     sources = cached_answer.get("sources", []) if cached_answer else [{"type": "faq", "id": faq_result["id"]}]
                     yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources, 'cache_hit': cache_hit, 'faq_hit': faq_hit})}\n\n"
-                    for i, char in enumerate(answer):
-                        yield f"data: {json.dumps({'type': 'token', 'content': char, 'index': i})}\n\n"
-                        await asyncio.sleep(0.01)
+                    # 分块输出（每 20 字符一批，5ms 延迟），比逐字符快 10 倍
+                    chunk_size = 20
+                    for i in range(0, len(answer), chunk_size):
+                        yield f"data: {json.dumps({'type': 'token', 'content': answer[i:i+chunk_size], 'index': i // chunk_size})}\n\n"
+                        await asyncio.sleep(0.005)
                     suggestions = await _generate_suggestions(request.question, answer)
                     if suggestions:
                         yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'end', 'model_used': 'cache' if cache_hit else 'faq'})}\n\n"
                 else:
-                    # 第三级：RAG 检索（不含 LLM 生成）
+                    # 第三级：RAG 检索（不含 LLM 生成，to_thread 避免阻塞）
                     retriever = get_retriever_singleton()
-                    rewritten_query, retrieved_docs = retriever.retrieve(query=request.question)
+                    rewritten_query, retrieved_docs = await asyncio.to_thread(retriever.retrieve, query=request.question)
 
                     # 联网搜索合并（先改写 query 再搜索）
                     if request.web_search or not retrieved_docs:
@@ -586,14 +591,7 @@ async def ask_question_stream(
                     # 构建来源列表
                     sources = []
                     for doc in retrieved_docs:
-                        metadata = doc.get("metadata", {})
-                        if isinstance(metadata, str):
-                            try:
-                                metadata = json.loads(metadata)
-                            except:
-                                metadata = {}
-                        if not isinstance(metadata, dict):
-                            metadata = {}
+                        metadata = _parse_metadata(doc.get("metadata"))
                         sources.append({
                             "type": "rag",
                             "chunk_text": doc.get("chunk_text", "")[:500],

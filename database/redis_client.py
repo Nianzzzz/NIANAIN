@@ -151,12 +151,17 @@ class RedisClient:
             pass
 
     def invalidate_pattern(self, pattern: str) -> int:
-        """批量删除匹配 pattern 的 key"""
+        """批量删除匹配 pattern 的 key（使用 SCAN 避免阻塞）"""
         try:
-            keys = self._client.keys(pattern)
-            if keys:
-                return self._client.delete(*keys)
-            return 0
+            deleted = 0
+            cursor = 0
+            while True:
+                cursor, keys = self._client.scan(cursor=cursor, match=pattern, count=100)
+                if keys:
+                    deleted += self._client.delete(*keys)
+                if cursor == 0:
+                    break
+            return deleted
         except Exception as e:
             print(f"[Redis] 批量删除错误: {e}")
             return 0

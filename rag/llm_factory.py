@@ -110,10 +110,23 @@ class LLMFactory:
 
     def __init__(self):
         self._clients: Dict[str, Any] = {}
+        self._openai_clients: Dict[str, Any] = {}  # 缓存 OpenAI 客户端
         # 启动时发现 Ollama 模型
         LLMFactory.OLLAMA_MODELS = _discover_ollama_models()
         if LLMFactory.OLLAMA_MODELS:
             print(f"[LLMFactory] 发现 Ollama 模型: {LLMFactory.OLLAMA_MODELS}")
+
+    def _get_openai_client(self, base_url: str, api_key: str, timeout: float = 120.0):
+        """获取或创建缓存的 OpenAI AsyncClient"""
+        import openai
+        cache_key = f"{base_url}:{api_key[:8]}"
+        if cache_key not in self._openai_clients:
+            self._openai_clients[cache_key] = openai.AsyncOpenAI(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=timeout,
+            )
+        return self._openai_clients[cache_key]
 
     @staticmethod
     def is_nvidia_model(model_name: str) -> bool:
@@ -273,29 +286,20 @@ class LLMFactory:
             raise
 
     def _create_ollama_llm(self, model_name: str, **kwargs):
-        """创建 Ollama 本地 LLM (OpenAI 兼容模式)"""
-        import openai
-
-        temperature = kwargs.get("temperature", settings.ollama_temperature)
+        """创建 Ollama 本地 LLM (OpenAI 兼容模式，使用缓存客户端)"""
         timeout = kwargs.get("timeout", settings.ollama_timeout)
 
         # Docker 内用 host.docker.internal 访问宿主机，本地用 localhost
         base_url = settings.ollama_base_url
         if base_url == "http://localhost:11434":
-            # 尝试 Docker 内部地址
             import socket
             try:
                 socket.create_connection(("host.docker.internal", 11434), timeout=1)
                 base_url = "http://host.docker.internal:11434"
             except OSError:
-                pass  # 不在 Docker 内，用 localhost
+                pass
 
-        client = openai.AsyncOpenAI(
-            base_url=f"{base_url}/v1",
-            api_key="ollama",  # Ollama 不需要真实 key
-            timeout=float(timeout),
-        )
-        print(f"[LLMFactory] 创建 Ollama 模型: {model_name} ({base_url})")
+        client = self._get_openai_client(f"{base_url}/v1", "ollama", timeout=float(timeout))
         return {"client": client, "model": model_name, "type": "ollama"}
 
     async def generate(
@@ -402,11 +406,7 @@ class LLMFactory:
                 {"role": "user", "content": prompt}
             ]
 
-            client = openai.AsyncOpenAI(
-                base_url=self.NVIDIA_BASE_URL,
-                api_key=settings.nvidia_api_key,
-                timeout=180.0,
-            )
+            client = self._get_openai_client(self.NVIDIA_BASE_URL, settings.nvidia_api_key, timeout=180.0)
 
             try:
                 response = await asyncio.wait_for(
@@ -622,15 +622,9 @@ class LLMFactory:
                         await asyncio.sleep(0)
             elif is_nvidia_ds:
                 # NVIDIA DeepSeek 模型：原生 OpenAI 格式流式调用
-                # NVIDIA API 自带 stream=True，直接透传即可
-                import openai
                 print(f"[LLMFactory] NVIDIA DeepSeek 流式调用: {model_name}")
 
-                client = openai.AsyncOpenAI(
-                    base_url=self.NVIDIA_BASE_URL,
-                    api_key=settings.nvidia_api_key,
-                    timeout=180.0,
-                )
+                client = self._get_openai_client(self.NVIDIA_BASE_URL, settings.nvidia_api_key, timeout=180.0)
 
                 stream = await client.chat.completions.create(
                     model=model_name,
@@ -666,11 +660,7 @@ class LLMFactory:
                 max_retries = 2
                 for attempt in range(max_retries + 1):
                     try:
-                        client = openai.AsyncOpenAI(
-                            base_url=base_url,
-                            api_key=api_key,
-                            timeout=120.0,
-                        )
+                        client = self._get_openai_client(base_url, api_key, timeout=120.0)
                         stream = await client.chat.completions.create(
                             model=model_name,
                             messages=messages,
