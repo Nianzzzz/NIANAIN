@@ -1,0 +1,83 @@
+{
+  "dashscope": {
+    "name": "阿里云百炼",
+    "icon": "alibaba",
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "description": "阿里云通义千问系列模型，中文能力强",
+    "test_model": "qwen-turbo",
+    "dynamic": true,
+    "models": []
+  },
+  "deepseek": {
+    "name": "DeepSeek",
+    "icon": "deepseek",
+    "base_url": "https://api.deepseek.com/v1",
+    "description": "DeepSeek 系列模型，推理能力强",
+    "test_model": "deepseek-chat",
+    "dynamic": true,
+    "models": []
+  },
+  "openai": {
+    "name": "OpenAI",
+    "icon": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "description": "GPT 系列模型，全球领先",
+    "test_model": "gpt-4o-mini",
+    "dynamic": true,
+    "models": []
+  },
+  "siliconflow": {
+    "name": "SiliconFlow",
+    "icon": "siliconflow",
+    "base_url": "https://api.siliconflow.cn/v1",
+    "description": "硅基流动，国内模型聚合平台",
+    "test_model": "Qwen/Qwen2.5-7B-Instruct",
+    "dynamic": true,
+    "models": []
+  },
+  "zhipu": {
+    "name": "智谱AI",
+    "icon": "zhipu",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "description": "智谱 GLM 系列模型",
+    "test_model": "glm-4-flash",
+    "dynamic": true,
+    "models": []
+  },
+  "moonshot": {
+    "name": "Moonshot (Kimi)",
+    "icon": "moonshot",
+    "base_url": "https://api.moonshot.cn/v1",
+    "description": "月之暗面 Kimi 系列，长文本能力强",
+    "test_model": "moonshot-v1-8k",
+    "dynamic": true,
+    "models": []
+  },
+  "nvidia": {
+    "name": "NVIDIA NIM",
+    "icon": "nvidia",
+    "base_url": "https://integrate.api.nvidia.com/v1",
+    "description": "NVIDIA NIM 平台，提供多种开源模型",
+    "test_model": "nvidia/llama-3.1-nemotron-70b-instruct",
+    "dynamic": true,
+    "models": []
+  },
+  "ollama": {
+    "name": "Ollama (本地)",
+    "icon": "ollama",
+    "base_url": "http://localhost:11434/v1",
+    "description": "本地部署的开源模型，无需 API Key",
+    "test_model": "",
+    "dynamic": true,
+    "models": []
+  },
+  "custom": {
+    "name": "自定义 OpenAI 兼容",
+    "icon": "custom",
+    "base_url": "",
+    "description": "任何 OpenAI 兼容的 API 服务（如 vLLM、LM Studio）",
+    "test_model": "",
+    "dynamic": true,
+    "models": []
+  }
+}

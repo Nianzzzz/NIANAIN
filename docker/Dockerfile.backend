@@ -15,10 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 先装依赖，再拷代码 —— 代码改动不会重装依赖
 COPY requirements.txt .
 
-# CPU 版本 PyTorch + 其他依赖一起装，用 pip 缓存加速重复构建
+# CPU 版本 PyTorch 单独安装（--index-url 确保只从 CPU 索引下载）
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
+    pip install --default-timeout=300 --retries=5 torch --index-url https://download.pytorch.org/whl/cpu
+
+# 其他依赖（清华镜像加速）
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --default-timeout=100 --retries=3 -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple/
 
 # 应用代码（改动频繁，放最后）
 COPY . .

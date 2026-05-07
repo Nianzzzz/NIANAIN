@@ -53,6 +53,44 @@ class PDFLoader(BaseLoader):
                 })
         return chunks
 
+    def extract_images(self, file_path: str, output_dir: str = None) -> List[Dict[str, Any]]:
+        """从 PDF 中提取图片，返回 [{path, page, index}]"""
+        from pypdf import PdfReader
+        if output_dir is None:
+            output_dir = str(Path(file_path).parent / "pdf_images")
+        os.makedirs(output_dir, exist_ok=True)
+
+        reader = PdfReader(file_path)
+        images = []
+        img_idx = 0
+
+        for page_idx, page in enumerate(reader.pages):
+            resources = page.get("/Resources")
+            if not resources or "/XObject" not in resources:
+                continue
+            x_objects = resources["/XObject"].get_object()
+            for obj_name in x_objects:
+                obj = x_objects[obj_name].get_object()
+                if obj.get("/Subtype") == "/Image":
+                    try:
+                        from PIL import Image
+                        size = (obj["/Width"], obj["/Height"])
+                        data = obj.get_data()
+                        cs = obj.get("/ColorSpace", "/DeviceRGB")
+                        if isinstance(cs, list):
+                            cs = cs[0]
+                        mode = {"DeviceRGB": "RGB", "DeviceCMYK": "CMYK", "DeviceGray": "L"}.get(str(cs), "RGB")
+                        img = Image.frombytes(mode, size, data)
+                        if mode == "CMYK":
+                            img = img.convert("RGB")
+                        img_path = os.path.join(output_dir, f"page{page_idx+1}_img{img_idx}.png")
+                        img.save(img_path)
+                        images.append({"path": img_path, "page": page_idx + 1, "index": img_idx})
+                        img_idx += 1
+                    except Exception:
+                        pass
+        return images
+
 
 class DocxLoader(BaseLoader):
     """Word 文档加载器"""

@@ -61,7 +61,21 @@ class MilvusClient:
         使用父子块结构：parent_id 用于溯源，child_vector 用于检索
         """
         if utility.has_collection(collection_name):
-            return self.get_collection(collection_name)
+            # 检查维度是否匹配
+            try:
+                col = Collection(collection_name)
+                for field in col.schema.fields:
+                    if field.name == "child_vector":
+                        params = getattr(field, 'params', {}) or {}
+                        existing_dim = params.get('dim', 0)
+                        if existing_dim and existing_dim != dimension:
+                            print(f"[Milvus] 维度不匹配 (现有={existing_dim}, 新={dimension}), 重建 Collection")
+                            col.drop()
+                            break
+                        else:
+                            return self.get_collection(collection_name)
+            except Exception:
+                return self.get_collection(collection_name)
 
         # 定义 schema
         fields = [

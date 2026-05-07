@@ -12,10 +12,19 @@ from fastapi.responses import StreamingResponse
 from database.models import User
 from api.auth import AuthService, get_current_user
 from core.config import settings
-from rag.llm_factory import get_available_models as get_llm_models
+from rag.llm_factory import (
+    get_available_models as get_llm_models,
+    get_llm_factory,
+    LLMResponse,
+    PROVIDER_CATALOG,
+    load_user_providers_from_db,
+    save_user_provider_config,
+    remove_user_provider_config,
+    test_provider_connection,
+    get_user_provider_config,
+)
 from rag.router import get_intent_router
 from rag.retriever import RAGRetriever
-from rag.llm_factory import get_llm_factory, LLMResponse
 
 
 # ==================== 请求/响应模型 ====================
@@ -81,6 +90,42 @@ class ModelsResponse(BaseModel):
     models: dict
 
 
+class ProviderInfo(BaseModel):
+    """厂商信息"""
+    id: str
+    name: str
+    icon: str
+    description: str
+    base_url: str
+    configured: bool
+    models: List[str] = Field(default_factory=list)
+
+
+class ConfigureProviderRequest(BaseModel):
+    """配置厂商请求"""
+    api_key: str = Field(..., min_length=1, description="API Key")
+    base_url: Optional[str] = Field(default=None, description="自定义 base_url（可选）")
+
+
+class DiscoveredModel(BaseModel):
+    """发现的模型"""
+    id: str
+    type: str  # chat / embedding / vl / rerank / audio
+
+
+class ConfigureProviderResponse(BaseModel):
+    """配置厂商响应"""
+    success: bool
+    message: str
+    models: List[str] = Field(default_factory=list)
+    discovered_models: List[DiscoveredModel] = Field(default_factory=list)
+
+
+class TavilyConfigRequest(BaseModel):
+    """Tavily 配置请求"""
+    api_key: str = Field(..., min_length=1, description="Tavily API Key")
+
+
 # ==================== 路由实例 ====================
 
 router = APIRouter()
@@ -113,11 +158,35 @@ def get_intent_router_singleton():
 
 
 def get_retriever_singleton():
-    """获取检索器单例"""
+    """获取检索器单例（从 KB config 或 localStorage 检索模型设置读取 embedding 模型）"""
     global _retriever
     if _retriever is None:
-        _retriever = RAGRetriever(use_hyde=True, use_rerank=True)
+        embedding_model = None
+        try:
+            from database.mysql_client import get_mysql_client
+            from database.models import KnowledgeBase
+            session = get_mysql_client().get_session()
+            try:
+                kb = session.query(KnowledgeBase).first()
+                if kb and kb.config and kb.config.get("embedding_model"):
+                    embedding_model = kb.config["embedding_model"]
+            finally:
+                session.close()
+        except Exception as e:
+            print(f"[Retriever] 读取 KB embedding 配置失败: {e}")
+        try:
+            _retriever = RAGRetriever(use_hyde=True, use_rerank=True, embedding_model=embedding_model)
+        except Exception as e:
+            print(f"[Retriever] 初始化检索器失败: {e}")
+            # 返回一个空壳 retriever，retrieve 返回空结果
+            _retriever = _FallbackRetriever()
     return _retriever
+
+
+class _FallbackRetriever:
+    """当检索器初始化失败时的空壳实现"""
+    def retrieve(self, query: str):
+        return query, []
 
 
 def get_llm_factory_singleton():
@@ -221,17 +290,17 @@ async def three_tier_defense(
         # 1. 检索相关文档（to_thread 避免 HyDE 同步 HTTP 阻塞事件循环）
         rewritten_query, retrieved_docs = await asyncio.to_thread(retriever.retrieve, query=query)
 
-        # 2. 联网搜索：开启时与RAG结果合并，检索为空时强制兜底
-        if web_search or not retrieved_docs:
+        # 2. 联网搜索：仅用户主动开启时合并
+        if web_search:
             from rag.web_search import tavily_search, format_search_results_as_docs
-            web_results = await tavily_search(query)
-            if web_results:
-                web_docs = format_search_results_as_docs(web_results)
-                retrieved_docs = retrieved_docs + web_docs
-                if not retrieved_docs:
-                    logger.info(f"RAG 无结果，联网搜索返回 {len(web_results)} 条")
-                else:
+            try:
+                web_results = await asyncio.to_thread(tavily_search, query)
+                if web_results:
+                    web_docs = format_search_results_as_docs(web_results)
+                    retrieved_docs = retrieved_docs + web_docs
                     logger.info(f"RAG + 联网搜索合并：{len(retrieved_docs)} 条")
+            except Exception as e:
+                logger.warning(f"联网搜索失败: {e}")
 
         # 2. 使用指定模型生成答案
         llm_response: LLMResponse = await llm_factory.generate(
@@ -332,6 +401,8 @@ async def ask_question(
     问答接口（需要登录）
     实现三级防线检索：Redis -> MySQL FAQ -> 深度 RAG
     """
+    load_user_providers_from_db(current_user.id)
+
     try:
         question = request.question.strip()
 
@@ -359,12 +430,14 @@ async def ask_question(
             context_docs = []
             if request.web_search:
                 from rag.web_search import tavily_search, format_search_results_as_docs
-                web_results = await tavily_search(request.question)
+                web_results = await asyncio.to_thread(tavily_search, request.question)
                 if web_results:
                     context_docs = format_search_results_as_docs(web_results)
 
             llm_factory = get_llm_factory_singleton()
-            system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。"
+            from datetime import datetime
+            today = datetime.now().strftime("%Y年%m月%d日")
+            system_prompt = f"你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。今天是 {today}。保持友好、专业的语气。"
 
             llm_response = await llm_factory.generate(
                 model_name=request.model_name or "qwen-max",
@@ -470,6 +543,9 @@ async def ask_question_stream(
     流式问答接口（SSE）
     逐 token 返回生成内容
     """
+    # 确保加载当前用户的厂商配置（否则 _resolve_provider 会兜底到 Ollama）
+    load_user_providers_from_db(current_user.id)
+
     async def event_generator():
         question = request.question.strip()
 
@@ -491,19 +567,29 @@ async def ask_question_stream(
 
             if intent == "chat":
                 llm_factory = get_llm_factory_singleton()
-                system_prompt = "你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。保持友好、专业的语气。如果获取到联网搜索结果，请基于搜索结果简洁回答。引用来源时使用方括号序号如 [1]、[2]，不要直接粘贴网址。"
+                from datetime import datetime
+                today = datetime.now().strftime("%Y年%m月%d日")
+                system_prompt = f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。今天是 {today}。保持友好、专业的语气。
 
-                # 联网搜索（先改写 query 再搜索）
+回答规则：
+1. 如果获取到联网搜索结果，必须基于搜索结果回答，并注明信息的时间范围。引用来源时使用方括号序号如 [1]、[2]，不要直接粘贴网址
+2. 如果没有搜索结果或搜索结果为空，明确告知用户"未找到最新的联网搜索结果"，并说明你的知识截止日期，不要编造具体排名或版本号
+3. 涉及时间敏感的信息（排名、版本发布等），必须以搜索结果为准，不要使用训练数据中的过时信息"""
+
+                # 联网搜索
                 context_docs = []
                 sources = []
                 if request.web_search:
-                    from rag.web_search import rewrite_search_queries, tavily_search, format_search_results_as_docs
-                    search_queries = await rewrite_search_queries(request.question)
-                    web_results = await tavily_search(search_queries)
-                    if web_results:
-                        context_docs = format_search_results_as_docs(web_results)
-                        for i, r in enumerate(web_results):
-                            sources.append({"type": "web", "file_name": r.get("title", ""), "source": r.get("url", ""), "score": r.get("score", 0)})
+                    from rag.web_search import tavily_search, format_search_results_as_docs
+                    try:
+                        web_results = await asyncio.to_thread(tavily_search, request.question)
+                        if web_results:
+                            context_docs = format_search_results_as_docs(web_results)
+                            for r in web_results:
+                                sources.append({"type": "web", "file_name": r.get("title", ""), "source": r.get("url", ""), "score": r.get("score", 0)})
+                    except Exception as e:
+                        import logging
+                        logging.getLogger(__name__).warning(f"联网搜索失败: {e}")
 
                 yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources})}\n\n"
 
@@ -579,14 +665,16 @@ async def ask_question_stream(
                     retriever = get_retriever_singleton()
                     rewritten_query, retrieved_docs = await asyncio.to_thread(retriever.retrieve, query=request.question)
 
-                    # 联网搜索合并（先改写 query 再搜索）
-                    if request.web_search or not retrieved_docs:
-                        from rag.web_search import rewrite_search_queries, tavily_search, format_search_results_as_docs
-                        search_queries = await rewrite_search_queries(request.question)
-                        web_results = await tavily_search(search_queries)
-                        if web_results:
-                            web_docs = format_search_results_as_docs(web_results)
-                            retrieved_docs = retrieved_docs + web_docs
+                    # 联网搜索合并（仅用户主动开启时）
+                    if request.web_search:
+                        from rag.web_search import tavily_search, format_search_results_as_docs
+                        try:
+                            web_results = await asyncio.to_thread(tavily_search, request.question)
+                            if web_results:
+                                web_docs = format_search_results_as_docs(web_results)
+                                retrieved_docs = retrieved_docs + web_docs
+                        except Exception as e:
+                            logger.warning(f"联网搜索失败: {e}")
 
                     # 构建来源列表
                     sources = []
@@ -638,9 +726,13 @@ async def ask_question_stream(
 
 
 @router.get("/models", response_model=ModelsResponse)
-async def get_available_models():
-    """获取可用模型列表"""
-    return {"models": get_llm_models()}
+async def get_available_models(
+    type: Optional[str] = None,
+    current_user: User = Depends(get_current_user)
+):
+    """获取可用模型列表（可选 type 过滤: chat/embedding/vl/rerank/audio）"""
+    load_user_providers_from_db(current_user.id)
+    return {"models": get_llm_models(type)}
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -731,3 +823,174 @@ async def get_settings():
 async def reset_settings():
     """一键恢复默认配置"""
     return {"message": "已恢复默认配置（重启后生效）", "settings": _DEFAULT_CONFIG}
+
+
+# ==================== 模型厂商管理 API ====================
+
+@router.get("/providers", response_model=List[ProviderInfo])
+async def list_providers(current_user: User = Depends(get_current_user)):
+    """获取所有厂商列表 + 配置状态"""
+    # 加载用户配置到内存
+    load_user_providers_from_db(current_user.id)
+
+    from rag.llm_factory import _get_catalog_models
+
+    providers = []
+    for pid, catalog in PROVIDER_CATALOG.items():
+        user_cfg = get_user_provider_config(pid)
+        configured = user_cfg is not None and bool(user_cfg.get("api_key"))
+        models = []
+        if configured:
+            is_dynamic = catalog.get("dynamic", False)
+            if is_dynamic:
+                models = user_cfg.get("models", []) or []
+            else:
+                models = _get_catalog_models(pid)
+        providers.append(ProviderInfo(
+            id=pid,
+            name=catalog.get("name", pid),
+            icon=catalog.get("icon", pid),
+            description=catalog.get("description", ""),
+            base_url=catalog.get("base_url", ""),
+            configured=configured,
+            models=models,
+        ))
+    return providers
+
+
+@router.post("/providers/{provider_id}/configure", response_model=ConfigureProviderResponse)
+async def configure_provider(
+    provider_id: str,
+    request: ConfigureProviderRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """配置厂商 API Key，自动测试连通性 + 发现模型"""
+    catalog = PROVIDER_CATALOG.get(provider_id)
+    if not catalog:
+        raise HTTPException(status_code=404, detail=f"厂商 '{provider_id}' 不存在")
+
+    # 测试连通性
+    test_model = catalog.get("test_model", "")
+    base_url = request.base_url or catalog.get("base_url", "")
+    result = await test_provider_connection(provider_id, request.api_key, base_url, test_model)
+
+    if not result["success"]:
+        return ConfigureProviderResponse(success=False, message=result["message"], models=[], discovered_models=[])
+
+    # 静态厂商使用目录中的推荐模型（带类型标签），动态厂商使用发现的模型
+    is_dynamic = catalog.get("dynamic", False)
+    if is_dynamic:
+        models = result.get("models", [])
+        discovered_raw = result.get("discovered_models", [])
+        discovered_list = [DiscoveredModel(id=m["id"], type=m["type"]) for m in discovered_raw]
+    else:
+        from rag.llm_factory import _get_catalog_models
+        models = _get_catalog_models(provider_id)
+        catalog_models_raw = catalog.get("models", [])
+        if catalog_models_raw and isinstance(catalog_models_raw[0], dict):
+            discovered_list = [DiscoveredModel(id=m["id"], type=m["type"]) for m in catalog_models_raw]
+        else:
+            discovered_list = [DiscoveredModel(id=m, type="chat") for m in models]
+
+    save_user_provider_config(
+        user_id=current_user.id,
+        provider_id=provider_id,
+        api_key=request.api_key,
+        base_url=base_url,
+        models=models,
+    )
+
+    return ConfigureProviderResponse(
+        success=True,
+        message=result["message"],
+        models=models,
+        discovered_models=discovered_list,
+    )
+
+
+@router.delete("/providers/{provider_id}")
+async def delete_provider(
+    provider_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """移除厂商配置"""
+    catalog = PROVIDER_CATALOG.get(provider_id)
+    if not catalog:
+        raise HTTPException(status_code=404, detail=f"厂商 '{provider_id}' 不存在")
+
+    remove_user_provider_config(current_user.id, provider_id)
+    return {"message": f"已移除厂商 '{catalog.get('name', provider_id)}' 的配置"}
+
+
+# ==================== Tavily 搜索 API ====================
+
+@router.post("/settings/tavily")
+async def save_tavily_config(
+    request: TavilyConfigRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """保存 Tavily API Key（存入 system_configs 表）"""
+    from database.mysql_client import get_mysql_client
+    from database.models import SystemConfig
+
+    mysql = get_mysql_client()
+    session = mysql.get_session()
+    try:
+        existing = session.query(SystemConfig).filter(
+            SystemConfig.config_key == "tavily_api_key"
+        ).first()
+
+        if existing:
+            existing.config_value = request.api_key
+            existing.updated_by = current_user.id
+        else:
+            config = SystemConfig(
+                config_key="tavily_api_key",
+                config_value=request.api_key,
+                description="Tavily 搜索 API Key",
+                updated_by=current_user.id,
+            )
+            session.add(config)
+        session.commit()
+    finally:
+        session.close()
+
+    # 测试连通性
+    try:
+        from rag.web_search import test_tavily_connection
+        connected = await test_tavily_connection()
+    except Exception:
+        connected = False
+
+    return {"message": "Tavily API Key 已保存", "connected": connected}
+
+
+@router.get("/settings/tavily/status")
+async def get_tavily_status(current_user: User = Depends(get_current_user)):
+    """检查 Tavily 是否已配置 + 连通性"""
+    from database.mysql_client import get_mysql_client
+    from database.models import SystemConfig
+
+    mysql = get_mysql_client()
+    session = mysql.get_session()
+    try:
+        config = session.query(SystemConfig).filter(
+            SystemConfig.config_key == "tavily_api_key"
+        ).first()
+        configured = config is not None and bool(config.config_value)
+    finally:
+        session.close()
+
+    # 也检查环境变量
+    if not configured:
+        configured = bool(settings.tavily_api_key)
+
+    connected = False
+    if configured:
+        try:
+            from rag.web_search import test_tavily_connection
+            connected = await test_tavily_connection()
+        except Exception:
+            connected = False
+
+    return {"configured": configured, "connected": connected}

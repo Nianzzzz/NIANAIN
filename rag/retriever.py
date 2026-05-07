@@ -25,18 +25,40 @@ def get_shared_embedding_model():
     return _shared_embedding_model
 
 
+class EmbeddingProvider:
+    """Embedding 提供者：路由到本地 BGE-M3 或远程 embedding API"""
+
+    def __init__(self, model_name: str = None):
+        self.model_name = model_name  # None = 本地 BGE-M3
+
+    def embed(self, texts: List[str]) -> np.ndarray:
+        """编码文本为向量"""
+        if self.model_name:
+            from rag.llm_factory import get_llm_factory
+            factory = get_llm_factory()
+            embeddings = factory.embed_sync(texts, self.model_name)
+            return np.array(embeddings)
+        else:
+            return get_shared_embedding_model().encode(texts, normalize_embeddings=True)
+
+    @property
+    def supports_sparse(self) -> bool:
+        """本地 BGE-M3 支持稀疏向量，远程 API 不支持"""
+        return self.model_name is None
+
+
 class HyDERewriter:
     """
     HyDE（Hypothetical Document Embedding）Query 改写
     使用 LLM 生成假设性文档，用假设性文档的 embedding 做检索
     """
 
-    def __init__(self, model_path: str = None):
-        self.model_path = model_path or settings.embedding_model_path
+    def __init__(self, embedding_provider: EmbeddingProvider = None):
+        self.embedding_provider = embedding_provider or EmbeddingProvider()
 
     @property
     def model(self):
-        """使用共享的 BGE-M3 模型单例"""
+        """使用共享的 BGE-M3 模型单例（仅本地模式）"""
         return get_shared_embedding_model()
 
     def rewrite(self, query: str) -> str:
@@ -115,8 +137,7 @@ class HyDERewriter:
 
     def embed(self, texts: List[str]) -> np.ndarray:
         """编码文本为向量"""
-        embeddings = self.model.encode(texts, normalize_embeddings=True)
-        return embeddings
+        return self.embedding_provider.embed(texts)
 
 
 class MultiVectorRetriever:
@@ -132,7 +153,8 @@ class MultiVectorRetriever:
         collection_name: str = None,
         top_k: int = None,
         sparse_weight: float = None,
-        dense_weight: float = None
+        dense_weight: float = None,
+        embedding_provider: EmbeddingProvider = None
     ):
         self.collection_name = collection_name or settings.milvus_collection
         self.top_k = top_k or settings.top_k
@@ -140,7 +162,8 @@ class MultiVectorRetriever:
         self.dense_weight = dense_weight or settings.dense_weight
         self.sparse_threshold = settings.sparse_threshold
         self.milvus_client = get_milvus_client()
-        self.hyde_rewriter = HyDERewriter()
+        self.embedding_provider = embedding_provider or EmbeddingProvider()
+        self.hyde_rewriter = HyDERewriter(embedding_provider=self.embedding_provider)
 
     @property
     def sparse_model(self):
@@ -177,14 +200,22 @@ class MultiVectorRetriever:
 
     def dense_retrieve(self, query: str) -> List[Dict[str, Any]]:
         """稠密向量召回（BGE-M3 语义匹配）"""
-        query_embedding = self.hyde_rewriter.embed([query])[0]
+        try:
+            query_embedding = self.hyde_rewriter.embed([query])[0]
+        except Exception as e:
+            print(f"[MultiVectorRetriever] Embedding 失败: {e}")
+            return []
 
-        results = self.milvus_client.search(
-            collection_name=self.collection_name,
-            vectors=[query_embedding.tolist()],
-            top_k=self.top_k * 3,
-            output_fields=["id", "parent_id", "chunk_text", "parent_text", "metadata"]
-        )
+        try:
+            results = self.milvus_client.search(
+                collection_name=self.collection_name,
+                vectors=[query_embedding.tolist()],
+                top_k=self.top_k * 3,
+                output_fields=["id", "parent_id", "chunk_text", "parent_text", "metadata"]
+            )
+        except Exception as e:
+            print(f"[MultiVectorRetriever] Milvus 搜索失败: {e}")
+            return []
 
         parsed_results = []
         if results and results[0]:
@@ -214,7 +245,10 @@ class MultiVectorRetriever:
         """
         BGE-M3 稀疏向量召回（词权重匹配）
         批量编码所有候选文档，避免 N+1 模型推理
+        远程 embedding API 不支持稀疏向量，自动跳过
         """
+        if not self.embedding_provider.supports_sparse:
+            return []
         if not dense_candidates:
             return []
 
@@ -414,11 +448,14 @@ class RAGRetriever:
         collection_name: str = None,
         top_k: int = None,
         use_hyde: bool = True,
-        use_rerank: bool = True
+        use_rerank: bool = True,
+        embedding_model: str = None
     ):
+        embedding_provider = EmbeddingProvider(model_name=embedding_model)
         self.retriever = MultiVectorRetriever(
             collection_name=collection_name,
-            top_k=top_k
+            top_k=top_k,
+            embedding_provider=embedding_provider
         )
         self.reranker = Reranker()
         self.use_hyde = use_hyde

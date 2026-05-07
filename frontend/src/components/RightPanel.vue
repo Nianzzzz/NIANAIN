@@ -14,24 +14,49 @@
 
       <!-- 上传区域 -->
       <div class="p-4 border-b border-zinc-200 dark:border-zinc-800">
-        <label
-          class="flex flex-col items-center justify-center gap-2 p-6 border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl cursor-pointer hover:border-violet-600/50 hover:bg-violet-50 dark:hover:bg-violet-600/5 transition-all"
-          @dragover.prevent
-          @drop.prevent="handleDrop"
+        <button
+          @click="$emit('upload-doc')"
+          class="w-full flex flex-col items-center justify-center gap-2 p-6 border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl cursor-pointer hover:border-violet-600/50 hover:bg-violet-50 dark:hover:bg-violet-600/5 transition-all"
         >
           <Upload class="w-8 h-8 text-zinc-400 dark:text-zinc-500" />
-          <span class="text-sm text-zinc-500 dark:text-zinc-400">拖拽文件到此处或点击上传</span>
-          <span class="text-xs text-zinc-400 dark:text-zinc-600">支持 .md .txt .pdf 文件</span>
-          <input type="file" accept=".md,.txt,.pdf" class="hidden" @change="handleFileChange" ref="fileInput" />
-        </label>
-        <p v-if="uploadingFile" class="text-xs mt-2 flex items-center gap-1.5">
-          <Loader2 v-if="!uploadSuccess && !uploadError" class="w-3 h-3 animate-spin text-zinc-400" />
-          <CheckCircle v-else-if="uploadSuccess" class="w-3.5 h-3.5 text-emerald-500" />
-          <XCircle v-else-if="uploadError" class="w-3.5 h-3.5 text-red-500" />
-          <span :class="uploadSuccess ? 'text-emerald-500' : uploadError ? 'text-red-400' : 'text-zinc-400'">
-            {{ uploadSuccess ? `${uploadingFile} 已成功导入知识库` : uploadError ? `${uploadingFile} 导入失败` : `正在导入 ${uploadingFile}...` }}
+          <span class="text-sm text-zinc-500 dark:text-zinc-400">点击打开文档入库向导</span>
+          <span class="text-xs text-zinc-400 dark:text-zinc-600">支持 .md .txt .pdf .docx</span>
+        </button>
+      </div>
+
+      <!-- 检索模型设置 -->
+      <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
+        <button @click="showRetrievalModel = !showRetrievalModel" class="w-full flex items-center justify-between text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors">
+          <span class="flex items-center gap-1.5">
+            <Settings class="w-3.5 h-3.5" />
+            检索模型设置
           </span>
-        </p>
+          <ChevronRight class="w-3 h-3 transition-transform" :class="{ 'rotate-90': showRetrievalModel }" />
+        </button>
+        <div v-if="showRetrievalModel" class="mt-3 space-y-2">
+          <p class="text-[11px] text-zinc-400 dark:text-zinc-500">选择知识库检索使用的 Embedding 模型：</p>
+          <div v-if="retrievalModels.length > 0" class="space-y-1 max-h-32 overflow-y-auto">
+            <button
+              v-for="m in retrievalModels"
+              :key="m.id"
+              @click="setRetrievalModel(m.id)"
+              class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all text-left"
+              :class="m.id === currentRetrievalModel
+                ? 'bg-violet-50 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-600/30'
+                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
+            >
+              <Cloud class="w-3.5 h-3.5 flex-shrink-0" :class="m.id === currentRetrievalModel ? 'text-violet-500' : 'text-zinc-400'" />
+              <span class="truncate flex-1">{{ m.id }}</span>
+              <Check v-if="m.id === currentRetrievalModel" class="w-3.5 h-3.5 text-violet-500 flex-shrink-0" />
+            </button>
+          </div>
+          <div v-else class="text-xs text-zinc-400 dark:text-zinc-500 py-2">
+            暂无可用模型，请先在设置中配置
+          </div>
+          <p v-if="currentRetrievalModel" class="text-[10px] text-zinc-400 dark:text-zinc-600">
+            当前: {{ currentRetrievalModel }}
+          </p>
+        </div>
       </div>
 
       <!-- 文档列表 -->
@@ -48,11 +73,9 @@
             :key="doc.id || doc.name"
             class="group"
           >
-            <!-- 文档行 -->
             <div
               class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-all cursor-pointer"
-              :class="{ 'bg-zinc-100 dark:bg-zinc-900': expandedDoc === doc.id }"
-              @click="toggleDocExpand(doc)"
+              @click="openChunkViewer(doc)"
             >
               <FileText class="w-4 h-4 text-zinc-500 flex-shrink-0" />
               <div class="flex-1 min-w-0">
@@ -61,10 +84,9 @@
                   {{ formatDocSize(doc.file_size || doc.size) }} · {{ formatDocTime(doc.created_at) }}
                   <span v-if="doc.status === 'failed'" class="text-red-400 ml-1" :title="doc.error_message">· 导入失败</span>
                   <span v-else-if="doc.status === 'completed'" class="text-emerald-500 ml-1">· {{ doc.chunk_count || 0 }} 块</span>
-                  <span v-else-if="doc.status === 'pending'" class="text-amber-400 ml-1">· 处理中</span>
+                  <span v-else-if="doc.status === 'pending' || doc.status === 'processing'" class="text-amber-400 ml-1">· 处理中</span>
                 </p>
               </div>
-              <ChevronRight class="w-4 h-4 text-zinc-600 transition-transform" :class="{ 'rotate-90': expandedDoc === doc.id }" />
               <button
                 @click.stop="handleDeleteDoc(doc)"
                 class="p-1 text-zinc-600 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
@@ -72,113 +94,73 @@
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+        </div>
+      </div>
 
-            <!-- 父子块详情 -->
-            <div v-if="expandedDoc === doc.id" class="ml-4 mb-2 border-l-2 border-violet-400 dark:border-violet-600 pl-4 space-y-4 max-h-[28rem] overflow-y-auto">
-              <div v-if="chunksLoading" class="text-xs text-zinc-500 py-2">加载中...</div>
-              <div v-else-if="currentChunksData?.error" class="text-xs text-red-400 py-2">查询失败: {{ currentChunksData.error }}</div>
-              <div v-else-if="!currentChunksData || currentChunksData.total_parents === 0" class="text-xs text-zinc-500 py-2">暂无切块数据</div>
-              <div v-else>
-                <div class="text-xs text-zinc-400 mb-2">
-                  {{ currentChunksData.total_parents }} 个父块 · {{ currentChunksData.total_children }} 个子块
+      <!-- 分块查看弹窗 -->
+      <Teleport to="body">
+        <Transition name="modal">
+          <div v-if="chunkViewerOpen" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[60]" @click.self="chunkViewerOpen = false">
+            <div class="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl w-full max-w-3xl max-h-[80vh] overflow-hidden shadow-2xl">
+              <div class="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800">
+                <div>
+                  <h3 class="text-base font-semibold text-zinc-800 dark:text-zinc-100">{{ chunkViewerDoc?.title || '文档分块' }}</h3>
+                  <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">共 {{ chunkViewerData?.total || 0 }} 个分块</p>
                 </div>
-                <div
-                  v-for="block in currentChunksData.parent_blocks"
-                  :key="block.parent_id"
-                  class="mb-3"
-                >
-                  <!-- 父块标题 -->
-                  <div class="flex items-center gap-2 mb-1.5">
-                    <span class="px-1.5 py-0.5 text-[10px] font-semibold bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 rounded">父块 {{ block.parent_id }}</span>
-                    <span class="text-[10px] text-zinc-400">{{ block.parent_text.length }} 字符</span>
-                    <span class="text-[10px] text-zinc-500">{{ block.children.length }} 个子块</span>
-                  </div>
-                  <!-- 父块完整内容 -->
-                  <details class="mb-2">
-                    <summary class="text-xs text-zinc-500 cursor-pointer hover:text-zinc-400 mb-1">查看父块完整内容</summary>
-                    <div class="bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap max-h-32 overflow-y-auto">
-                      {{ block.parent_text }}
+                <button @click="chunkViewerOpen = false" class="p-1.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg transition-colors">
+                  <X class="w-5 h-5" />
+                </button>
+              </div>
+              <div class="overflow-y-auto max-h-[calc(80vh-80px)] p-6">
+                <div v-if="chunkViewerLoading" class="flex items-center justify-center py-12">
+                  <Loader2 class="w-6 h-6 animate-spin text-violet-500" />
+                </div>
+                <div v-else-if="chunkViewerData?.error" class="text-center py-12 text-red-400">{{ chunkViewerData.error }}</div>
+                <div v-else-if="!chunkViewerData?.items?.length" class="text-center py-12 text-zinc-400">暂无分块数据</div>
+                <div v-else class="space-y-3">
+                  <div v-for="chunk in chunkViewerData.items" :key="chunk.index"
+                    class="p-4 bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-xl">
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-xs font-mono text-violet-500 dark:text-violet-400">#{{ chunk.index + 1 }}</span>
+                      <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ chunk.length }} 字符</span>
                     </div>
-                  </details>
-                  <!-- 子块列表 -->
-                  <div class="space-y-1">
-                    <div
-                      v-for="(child, cidx) in block.children"
-                      :key="cidx"
-                      class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-100 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs"
-                    >
-                      <div class="flex items-center justify-between mb-0.5">
-                        <span class="text-zinc-500">子块 {{ cidx + 1 }}</span>
-                        <span class="text-zinc-400">{{ child.length }} 字符</span>
-                      </div>
-                      <p class="text-zinc-600 dark:text-zinc-400 leading-relaxed whitespace-pre-wrap">{{ child.text }}</p>
-                    </div>
+                    <p class="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">{{ chunk.text }}</p>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        </Transition>
+      </Teleport>
     </aside>
   </Transition>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { Upload, FileText, Trash2, ChevronRight, Database, Loader2, CheckCircle, XCircle } from 'lucide-vue-next'
-import { listDocuments, getDocumentChunks, deleteDocument, uploadDocument } from '../api'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { Upload, FileText, Trash2, ChevronRight, Database, Settings, Check, Cloud, X, Loader2 } from 'lucide-vue-next'
+import { listDocuments, getDocumentChunks, deleteDocument, getAvailableModels } from '../api'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
   user: { type: Object, default: null }
 })
 
-const emit = defineEmits(['close', 'upload-doc', 'delete-doc'])
+const emit = defineEmits(['close', 'upload-doc'])
 
-// 文件上传
-const fileInput = ref(null)
-const uploadingFile = ref(null)
-const uploadSuccess = ref(false)
-const uploadError = ref(false)
-
-async function doUpload(file) {
-  uploadingFile.value = file.name
-  uploadSuccess.value = false
-  uploadError.value = false
-  try {
-    const result = await uploadDocument(file)
-    if (result.status === 'failed') {
-      uploadError.value = true
-      console.error('Upload processing failed:', result.error_message)
-      setTimeout(() => { uploadError.value = false; uploadingFile.value = null }, 6000)
-    } else {
-      uploadSuccess.value = true
-      setTimeout(() => { uploadSuccess.value = false; uploadingFile.value = null }, 4000)
-    }
-    await loadDocs()
-  } catch (e) {
-    uploadError.value = true
-    console.error('Upload failed:', e)
-    setTimeout(() => { uploadError.value = false; uploadingFile.value = null }, 4000)
-  }
-}
-
-function handleFileChange(e) {
-  const file = e.target.files[0]
-  if (file) doUpload(file)
-}
-
-function handleDrop(e) {
-  const file = e.dataTransfer.files[0]
-  if (file) doUpload(file)
-}
-
-// 文档列表
 const docs = ref([])
-const expandedDoc = ref(null)
-const currentChunksData = ref(null)
-const chunksLoading = ref(false)
+
+// 分块查看弹窗
+const chunkViewerOpen = ref(false)
+const chunkViewerDoc = ref(null)
+const chunkViewerData = ref(null)
+const chunkViewerLoading = ref(false)
+
+// 检索模型
+const showRetrievalModel = ref(false)
+const retrievalModels = ref([])
+const currentRetrievalModel = ref(localStorage.getItem('nianain_retrieval_model') || '')
 
 async function loadDocs() {
   try {
@@ -189,21 +171,18 @@ async function loadDocs() {
   }
 }
 
-async function toggleDocExpand(doc) {
-  if (expandedDoc.value === doc.id) {
-    expandedDoc.value = null
-    currentChunksData.value = null
-  } else {
-    expandedDoc.value = doc.id
-    chunksLoading.value = true
-    try {
-      const result = await getDocumentChunks(doc.id)
-      currentChunksData.value = result.chunks || { parent_blocks: [], total_parents: 0, total_children: 0 }
-    } catch {
-      currentChunksData.value = { parent_blocks: [], total_parents: 0, total_children: 0, error: '加载失败' }
-    } finally {
-      chunksLoading.value = false
-    }
+async function openChunkViewer(doc) {
+  chunkViewerDoc.value = doc
+  chunkViewerOpen.value = true
+  chunkViewerLoading.value = true
+  chunkViewerData.value = null
+  try {
+    const result = await getDocumentChunks(doc.id)
+    chunkViewerData.value = result.chunks || { items: [], total: 0 }
+  } catch {
+    chunkViewerData.value = { items: [], total: 0, error: '加载失败' }
+  } finally {
+    chunkViewerLoading.value = false
   }
 }
 
@@ -215,6 +194,34 @@ async function handleDeleteDoc(doc) {
   } catch {
     console.error('删除失败')
   }
+}
+
+async function loadRetrievalModels() {
+  try {
+    const res = await getAvailableModels('embedding')
+    const grouped = res.models || {}
+    const flat = []
+    if (typeof grouped === 'object' && !Array.isArray(grouped)) {
+      for (const [provider, models] of Object.entries(grouped)) {
+        for (const id of models) {
+          flat.push({ id, provider })
+        }
+      }
+    }
+    retrievalModels.value = flat
+    if (!currentRetrievalModel.value && flat.length > 0) {
+      currentRetrievalModel.value = flat[0].id
+      localStorage.setItem('nianain_retrieval_model', flat[0].id)
+    }
+  } catch {
+    retrievalModels.value = []
+  }
+}
+
+function setRetrievalModel(modelId) {
+  currentRetrievalModel.value = modelId
+  localStorage.setItem('nianain_retrieval_model', modelId)
+  window.dispatchEvent(new CustomEvent('retrieval-model-changed', { detail: { model: modelId } }))
 }
 
 function formatDocSize(bytes) {
@@ -231,7 +238,18 @@ function formatDocTime(t) {
 }
 
 watch(() => props.visible, (val) => {
-  if (val) loadDocs()
+  if (val) {
+    loadDocs()
+    loadRetrievalModels()
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('kb-documents-changed', loadDocs)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('kb-documents-changed', loadDocs)
 })
 </script>
 
@@ -245,10 +263,21 @@ watch(() => props.visible, (val) => {
   margin-right: -380px;
   opacity: 0;
 }
-.line-clamp-6 {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.modal-enter-active, .modal-leave-active {
+  transition: all 0.2s ease;
+}
+.modal-enter-from, .modal-leave-to {
+  opacity: 0;
+}
+.modal-enter-active > div, .modal-leave-active > div {
+  transition: all 0.2s ease;
+}
+.modal-enter-from > div {
+  transform: scale(0.95) translateY(10px);
+  opacity: 0;
+}
+.modal-leave-to > div {
+  transform: scale(0.95) translateY(10px);
+  opacity: 0;
 }
 </style>

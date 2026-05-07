@@ -37,10 +37,16 @@ def init_database():
         print("\n插入测试数据...")
 
         # 1. 创建管理员用户
+        import secrets, hashlib
+        def _make_password(pwd):
+            salt = secrets.token_hex(16)
+            h = hashlib.sha256(f"{pwd}{salt}".encode()).hexdigest()
+            return f"{salt}${h}"
+
         admin = User(
             username="admin",
             email="admin@nianain.com",
-            password_hash="hashed_password_placeholder",  # 实际使用需要哈希
+            password_hash=_make_password("admin"),
             nickname="管理员",
             role=UserRole.ADMIN,
             is_active=True
@@ -53,7 +59,7 @@ def init_database():
         student = User(
             username="student01",
             email="student@nianain.com",
-            password_hash="hashed_password_placeholder",
+            password_hash=_make_password("student01"),
             nickname="学习达人",
             role=UserRole.STUDENT,
             is_active=True

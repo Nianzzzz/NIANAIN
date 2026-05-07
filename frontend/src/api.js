@@ -126,8 +126,9 @@ export async function getCurrentUser() {
 /**
  * 获取可用模型列表
  */
-export async function getAvailableModels() {
-  const response = await fetch(`${API_BASE_URL}/models`, {
+export async function getAvailableModels(type = null) {
+  const url = type ? `${API_BASE_URL}/models?type=${type}` : `${API_BASE_URL}/models`
+  const response = await fetch(url, {
     headers: getHeaders()
   })
   return handleResponse(response)
@@ -422,6 +423,130 @@ export async function importNoteToKb(noteId) {
  */
 export function clearChatHistory(userId) {
   localStorage.removeItem(getStorageKey(userId))
+}
+
+// ============================================================
+//  模型厂商管理 API
+// ============================================================
+
+/**
+ * 获取所有厂商列表 + 配置状态
+ */
+export async function getProviders() {
+  const response = await fetch(`${API_BASE_URL}/providers`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 配置厂商 API Key
+ * @param {string} providerId
+ * @param {string} apiKey
+ * @param {string} [baseUrl]
+ */
+export async function configureProvider(providerId, apiKey, baseUrl = null) {
+  const body = { api_key: apiKey }
+  if (baseUrl) body.base_url = baseUrl
+  const response = await fetch(`${API_BASE_URL}/providers/${providerId}/configure`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(body)
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 移除厂商配置
+ * @param {string} providerId
+ */
+export async function deleteProvider(providerId) {
+  const response = await fetch(`${API_BASE_URL}/providers/${providerId}`, {
+    method: 'DELETE',
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+// ============================================================
+//  Tavily 搜索配置 API
+// ============================================================
+
+/**
+ * 保存 Tavily API Key
+ * @param {string} apiKey
+ */
+export async function saveTavilyKey(apiKey) {
+  const response = await fetch(`${API_BASE_URL}/settings/tavily`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({ api_key: apiKey })
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 检查 Tavily 配置状态
+ */
+export async function getTavilyStatus() {
+  const response = await fetch(`${API_BASE_URL}/settings/tavily/status`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+// ============================================================
+//  切块向导 API
+// ============================================================
+
+/**
+ * 获取可用的切块策略列表
+ */
+export async function getChunkStrategies() {
+  const response = await fetch(`${API_BASE_URL}/documents/strategies`, {
+    headers: getHeaders()
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 上传文件并预览切块结果
+ * @param {File} file
+ * @param {string} chunkStrategy
+ * @param {Object} params - { chunk_size, parent_chunk_size, chunk_overlap }
+ */
+export async function previewChunks(file, chunkStrategy = 'naive', params = {}) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const headers = {}
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`
+  }
+  const queryParams = new URLSearchParams({
+    chunk_strategy: chunkStrategy,
+    chunk_size: params.chunk_size || 640,
+    parent_chunk_size: params.parent_chunk_size || 2048,
+    chunk_overlap: params.chunk_overlap || 150
+  })
+  const response = await fetch(`${API_BASE_URL}/documents/preview-chunks?${queryParams}`, {
+    method: 'POST',
+    headers,
+    body: formData
+  })
+  return handleResponse(response)
+}
+
+/**
+ * 确认入库
+ * @param {Object} params - { temp_file, file_name, chunk_strategy, chunk_size, parent_chunk_size, chunk_overlap }
+ */
+export async function confirmIngest(params) {
+  const response = await fetch(`${API_BASE_URL}/documents/confirm-ingest`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(params)
+  })
+  return handleResponse(response)
 }
 
 /**

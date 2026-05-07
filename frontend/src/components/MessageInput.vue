@@ -20,11 +20,10 @@
         <div class="absolute bottom-2 left-3 right-3 flex items-center justify-between">
           <!-- 左侧工具按钮组 -->
           <div class="flex items-center gap-0.5">
-            <!-- 上传文档 -->
-            <button @click="triggerUpload" class="p-1.5 text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors" title="上传文档">
+            <!-- 上传文档（打开入库向导） -->
+            <button @click="$emit('upload')" class="p-1.5 text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors" title="上传文档到知识库">
               <Upload class="w-4 h-4" />
             </button>
-            <input type="file" ref="fileInputRef" accept=".md,.txt,.pdf" class="hidden" @change="handleFileChange" />
 
             <!-- 分割线 -->
             <span class="w-px h-4 bg-zinc-300 dark:bg-zinc-700 mx-1"></span>
@@ -37,8 +36,8 @@
               <span>知识库</span>
             </button>
 
-            <!-- 联网搜索开关 -->
-            <button @click="webSearchEnabled = !webSearchEnabled" class="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs transition-colors"
+            <!-- 联网搜索开关（仅 Tavily 配置成功后显示） -->
+            <button v-if="tavilyConfigured" @click="webSearchEnabled = !webSearchEnabled" class="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs transition-colors"
               :class="webSearchEnabled ? 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20' : 'text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'"
               title="联网搜索">
               <Globe class="w-3.5 h-3.5" />
@@ -78,8 +77,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { Upload, ArrowUp, Globe, Database, Square } from 'lucide-vue-next'
+import { getTavilyStatus } from '../api'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -91,10 +91,28 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'send', 'stop', 'upload'])
 
 const textareaRef = ref(null)
-const fileInputRef = ref(null)
 const isComposing = ref(false)
 const webSearchEnabled = ref(false)
 const kbEnabled = ref(localStorage.getItem('nianain_kb_enabled') === 'true')
+const tavilyConfigured = ref(false)
+
+async function loadTavilyStatus() {
+  try {
+    const status = await getTavilyStatus()
+    tavilyConfigured.value = status.configured || false
+  } catch {
+    tavilyConfigured.value = false
+  }
+}
+
+onMounted(() => {
+  loadTavilyStatus()
+  window.addEventListener('tavily-status-changed', loadTavilyStatus)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('tavily-status-changed', loadTavilyStatus)
+})
 
 watch(kbEnabled, (val) => {
   localStorage.setItem('nianain_kb_enabled', val)
@@ -118,13 +136,6 @@ watch(inputText, async () => {
     textarea.setSelectionRange(selectionStart, selectionEnd)
   }
 })
-
-function triggerUpload() { fileInputRef.value?.click() }
-
-function handleFileChange(e) {
-  const file = e.target.files[0]
-  if (file) { emit('upload', file); e.target.value = '' }
-}
 
 function handleSend() {
   if (!canSend.value || props.disabled) return

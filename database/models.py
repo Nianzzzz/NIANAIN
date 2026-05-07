@@ -206,6 +206,7 @@ class KnowledgeBaseDocument(Base):
     file_path = Column(String(1024), comment="文件路径")
     file_size = Column(Integer, comment="文件大小（字节）")
     status = Column(Enum(DocStatus), default=DocStatus.PENDING, comment="处理状态")
+    chunk_strategy = Column(String(32), default="naive", comment="切块策略: naive, markdown, qa, paper, table")
     chunk_count = Column(Integer, default=0, comment="分块数量")
     doc_metadata = Column("metadata", JSON, comment="元数据")
     processed_at = Column(DateTime, comment="处理完成时间")
@@ -241,6 +242,27 @@ class SystemConfig(Base):
     description = Column(String(512), comment="描述")
     updated_by = Column(Integer, ForeignKey("users.id"), comment="更新者ID")
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
+
+
+class ProviderConfig(Base):
+    """模型厂商配置表"""
+    __tablename__ = "provider_configs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_id = Column(String(64), nullable=False, comment="厂商ID: dashscope, deepseek, openai, custom...")
+    api_key = Column(String(512), comment="API Key（加密存储）")
+    base_url = Column(String(512), comment="自定义 base_url")
+    models = Column(JSON, comment="该厂商下可用的模型列表")
+    is_active = Column(Boolean, default=True, comment="是否启用")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
+
+    user = relationship("User", backref="provider_configs")
+
+    __table_args__ = (
+        Index("idx_user_provider", "user_id", "provider_id", unique=True),
+    )
 
 
 class Note(Base):

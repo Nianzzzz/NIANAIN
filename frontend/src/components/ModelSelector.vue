@@ -18,80 +18,100 @@
         v-if="isOpen"
         class="absolute top-full left-0 mt-2 w-72 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-2xl shadow-black/5 dark:shadow-black/50 z-50 overflow-hidden"
       >
-        <!-- 搜索框 -->
-        <div class="p-2 border-b border-zinc-200 dark:border-zinc-800">
-          <div class="relative">
-            <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
-            <input
-              ref="searchInput"
-              v-model="searchQuery"
-              type="text"
-              placeholder="搜索模型..."
-              class="w-full pl-8 pr-3 py-1.5 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-xs text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-violet-600/50"
-            />
+        <!-- 空状态：未配置任何模型厂商 -->
+        <div v-if="!loading && totalModelCount === 0" class="p-6 text-center">
+          <div class="w-12 h-12 mx-auto mb-3 rounded-xl bg-violet-50 dark:bg-violet-600/10 flex items-center justify-center">
+            <Cpu class="w-6 h-6 text-violet-400" />
           </div>
+          <p class="text-sm font-medium text-zinc-700 dark:text-zinc-200 mb-1">未配置模型</p>
+          <p class="text-xs text-zinc-400 dark:text-zinc-500 mb-4">请先在设置中添加模型厂商并配置 API Key</p>
+          <button
+            @click="openSettings"
+            class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-violet-600 text-white rounded-lg hover:bg-violet-700 transition-colors"
+          >
+            <Settings class="w-3.5 h-3.5" />
+            去配置模型
+          </button>
         </div>
 
-        <!-- 模型列表（分provider） -->
-        <div class="p-2 max-h-72 overflow-y-auto">
-          <div
-            v-for="(models, provider) in filteredModels"
-            :key="provider"
-            class="mb-1"
-          >
-            <!-- Provider 分组标题（可折叠） -->
-            <button
-              @click="toggleProvider(provider)"
-              class="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-500 uppercase tracking-wider hover:text-zinc-700 dark:hover:text-zinc-300 rounded-md transition-colors"
-            >
-              <ChevronRight
-                class="w-3 h-3 transition-transform"
-                :class="{ 'rotate-90': expandedProviders.has(provider) }"
+        <!-- 有模型时的正常面板 -->
+        <template v-else>
+          <!-- 搜索框 -->
+          <div class="p-2 border-b border-zinc-200 dark:border-zinc-800">
+            <div class="relative">
+              <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
+              <input
+                ref="searchInput"
+                v-model="searchQuery"
+                type="text"
+                placeholder="搜索模型..."
+                class="w-full pl-8 pr-3 py-1.5 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg text-xs text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-violet-600/50"
               />
-              {{ provider }}
-              <span class="text-zinc-600 normal-case">({{ models.length }})</span>
-            </button>
-
-            <!-- 模型列表 -->
-            <div v-show="expandedProviders.has(provider)" class="space-y-0.5 ml-2">
-              <button
-                v-for="model in models"
-                :key="model"
-                @click="selectModel(model)"
-                class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center justify-between"
-                :class="model === selectedModel
-                  ? 'bg-violet-50 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-600/30'
-                  : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
-              >
-                <span class="truncate">{{ formatModelName(model) }}</span>
-                <Check v-if="model === selectedModel" class="w-3.5 h-3.5 text-violet-400 flex-shrink-0" />
-              </button>
             </div>
           </div>
 
-          <!-- 无匹配结果 -->
-          <div v-if="Object.keys(filteredModels).length === 0" class="px-3 py-8 text-xs text-zinc-600 text-center">
-            未找到匹配的模型
+          <!-- 模型列表（分 provider） -->
+          <div class="p-2 max-h-72 overflow-y-auto">
+            <div
+              v-for="(models, provider) in filteredModels"
+              :key="provider"
+              class="mb-1"
+            >
+              <!-- Provider 分组标题（可折叠） -->
+              <button
+                @click="toggleProvider(provider)"
+                class="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-500 uppercase tracking-wider hover:text-zinc-700 dark:hover:text-zinc-300 rounded-md transition-colors"
+              >
+                <ChevronRight
+                  class="w-3 h-3 transition-transform"
+                  :class="{ 'rotate-90': expandedProviders.has(provider) }"
+                />
+                {{ provider }}
+                <span class="text-zinc-600 normal-case">({{ models.length }})</span>
+              </button>
+
+              <!-- 模型列表 -->
+              <div v-show="expandedProviders.has(provider)" class="space-y-0.5 ml-2">
+                <button
+                  v-for="model in models"
+                  :key="model"
+                  @click="selectModel(model)"
+                  class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center justify-between"
+                  :class="model === selectedModel
+                    ? 'bg-violet-50 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-600/30'
+                    : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
+                >
+                  <span class="truncate">{{ formatModelName(model) }}</span>
+                  <Check v-if="model === selectedModel" class="w-3.5 h-3.5 text-violet-400 flex-shrink-0" />
+                </button>
+              </div>
+            </div>
+
+            <!-- 无匹配结果 -->
+            <div v-if="Object.keys(filteredModels).length === 0 && totalModelCount > 0" class="px-3 py-8 text-xs text-zinc-600 text-center">
+              未找到匹配的模型
+            </div>
           </div>
-        </div>
+        </template>
       </div>
     </Transition>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick, watch, reactive } from 'vue'
-import { Cpu, ChevronDown, Check, Search, ChevronRight } from 'lucide-vue-next'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, reactive } from 'vue'
+import { Cpu, ChevronDown, Check, Search, ChevronRight, Settings } from 'lucide-vue-next'
 import { getAvailableModels } from '../api'
 
 const props = defineProps({
-  modelValue: { type: String, default: 'qwen-max' },
+  modelValue: { type: String, default: '' },
   compact: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:modelValue'])
 
 const isOpen = ref(false)
+const loading = ref(false)
 const searchQuery = ref('')
 const searchInput = ref(null)
 
@@ -100,11 +120,17 @@ const selectedModel = computed({
   set: (val) => emit('update:modelValue', val)
 })
 
-const selectedModelLabel = computed(() => formatModelName(selectedModel.value))
+const selectedModelLabel = computed(() => {
+  if (!selectedModel.value || totalModelCount.value === 0) return '选择模型'
+  return formatModelName(selectedModel.value)
+})
 
 const availableModels = ref({})
-// 默认展开所有provider
 const expandedProviders = reactive(new Set())
+
+const totalModelCount = computed(() => {
+  return Object.values(availableModels.value).reduce((sum, models) => sum + models.length, 0)
+})
 
 function formatModelName(model) {
   const nameMap = {
@@ -165,12 +191,61 @@ function closeDropdown() {
   searchQuery.value = ''
 }
 
-// 打开时聚焦搜索框并展开所有provider
+function openSettings() {
+  isOpen.value = false
+  window.dispatchEvent(new CustomEvent('open-settings'))
+}
+
+async function loadModels() {
+  loading.value = true
+  try {
+    const response = await getAvailableModels('chat')
+    availableModels.value = response.models || {}
+    Object.keys(availableModels.value).forEach(k => expandedProviders.add(k))
+    // 如果 localStorage 中的模型不在列表里，清空
+    if (selectedModel.value && totalModelCount.value > 0) {
+      const allModels = Object.values(availableModels.value).flat()
+      if (!allModels.includes(selectedModel.value)) {
+        selectedModel.value = allModels[0] || ''
+      }
+    }
+  } catch {
+    availableModels.value = {}
+  } finally {
+    loading.value = false
+  }
+}
+
+// 打开时聚焦搜索框
 watch(isOpen, async (val) => {
   if (val) {
     await nextTick()
     if (searchInput.value) searchInput.value.focus()
   }
+})
+
+// 监听厂商配置变更，自动刷新
+function onProviderChanged() {
+  loadModels()
+}
+
+// 监听设置中默认模型变更
+function onSettingsChanged(e) {
+  const detail = e.detail || {}
+  if (detail.defaultModel !== undefined) {
+    selectedModel.value = detail.defaultModel
+  }
+}
+
+onMounted(() => {
+  loadModels()
+  window.addEventListener('provider-configured', onProviderChanged)
+  window.addEventListener('settings-changed', onSettingsChanged)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('provider-configured', onProviderChanged)
+  window.removeEventListener('settings-changed', onSettingsChanged)
 })
 
 // 点击外部关闭
@@ -187,22 +262,6 @@ const vClickOutside = {
     document.removeEventListener('click', el._clickOutside)
   }
 }
-
-onMounted(async () => {
-  try {
-    const response = await getAvailableModels()
-    availableModels.value = response.models || {}
-    // 默认展开所有provider
-    Object.keys(availableModels.value).forEach(k => expandedProviders.add(k))
-  } catch {
-    availableModels.value = {
-      '阿里云百炼': ['qwen-max', 'qwen3.5-flash', 'qwen3.5-plus', 'qwen-turbo'],
-      'DeepSeek': ['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'],
-      'NVIDIA NIM (仅对话)': ['deepseek-ai/deepseek-v4-flash', 'deepseek-ai/deepseek-v4-pro', 'z-ai/glm-5.1', 'moonshotai/kimi-k2-thinking', 'kimi-k2.5', 'minimax-2.7']
-    }
-    Object.keys(availableModels.value).forEach(k => expandedProviders.add(k))
-  }
-})
 </script>
 
 <style scoped>

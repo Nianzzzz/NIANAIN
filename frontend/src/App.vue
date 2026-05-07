@@ -68,6 +68,12 @@
         :session-id="currentSessionId"
         @close="notesPanelOpen = false"
       />
+
+      <!-- 文档入库向导 -->
+      <IngestWizard
+        :visible="wizardOpen"
+        @close="wizardOpen = false"
+      />
     </template>
   </div>
 </template>
@@ -80,6 +86,7 @@ import AuthModal from './components/AuthModal.vue'
 import RightPanel from './components/RightPanel.vue'
 import NotesPanel from './components/NotesPanel.vue'
 import SettingsModal from './components/SettingsModal.vue'
+import IngestWizard from './components/IngestWizard.vue'
 import {
   askQuestionStream, isAuthenticated, getCurrentUser, clearAuthToken,
   saveChatHistory, loadChatHistory, getUserIdFromToken, uploadDocument
@@ -90,7 +97,7 @@ const currentUser = ref(null)
 const isLoggedIn = ref(false)
 const authChecking = ref(true) // token 验证中，防止登录界面闪烁
 const authHandled = ref(false) // 防止 onMounted 重复恢复历史
-const defaultModel = ref(localStorage.getItem('nianain_default_model') || 'qwen-max')
+const defaultModel = ref(localStorage.getItem('nianain_default_model') || '')
 const currentTheme = ref(localStorage.getItem('nianain_theme') || 'dark')
 
 // 应用字体大小
@@ -102,6 +109,8 @@ applyFontSize(localStorage.getItem('nianain_font_size') || 'medium')
 
 onMounted(async () => {
   applyTheme(localStorage.getItem('nianain_theme') || 'dark')
+  // ModelSelector 空状态点击"去配置模型"时打开设置
+  window.addEventListener('open-settings', openSettings)
   if (isAuthenticated()) {
     try {
       const user = await getCurrentUser()
@@ -189,6 +198,7 @@ function applyTheme(theme) {
 const rightPanelOpen = ref(false)
 const notesPanelOpen = ref(false)
 const settingsModalOpen = ref(false)
+const wizardOpen = ref(false)
 
 const activePanel = computed(() => {
   if (rightPanelOpen.value) return 'knowledge'
@@ -378,12 +388,7 @@ function onDefaultModelChange(model) {
 }
 
 // ========== 知识库 ==========
-async function handleUploadDoc(file) {
-  try {
-    const result = await uploadDocument(file)
-    console.log('Upload result:', result)
-  } catch (e) {
-    console.error('Upload failed:', e)
-  }
+function handleUploadDoc() {
+  wizardOpen.value = true
 }
 </script>

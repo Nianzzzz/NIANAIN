@@ -56,24 +56,31 @@
         <div class="markdown-body" v-html="renderedContent"></div>
       </div>
 
-      <!-- 来源信息（仅 RAG 检索时显示） -->
+      <!-- 来源信息（有来源就显示） -->
       <div
-        v-if="message.role === 'assistant' && message.sources && message.sources.length > 0 && message.intent !== 'chat'"
+        v-if="message.role === 'assistant' && message.sources && message.sources.length > 0"
         class="mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-800"
       >
-        <div class="text-xs text-zinc-500 mb-2">参考来源：</div>
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-xs text-zinc-500">参考来源</span>
+          <span v-if="message.intent === 'rag'" class="text-[10px] px-1.5 py-0.5 bg-violet-100 dark:bg-violet-900/30 text-violet-600 dark:text-violet-400 rounded-full">知识库检索</span>
+          <span v-else-if="hasWebSource" class="text-[10px] px-1.5 py-0.5 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-600 dark:text-cyan-400 rounded-full">联网搜索</span>
+        </div>
         <div class="flex flex-wrap gap-2">
           <div v-for="(source, idx) in message.sources" :key="idx" class="group relative">
             <button
               @click.stop="expandedSourceIdx === idx ? expandedSourceIdx = -1 : expandedSourceIdx = idx"
-              class="text-xs px-2.5 py-1 bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 rounded-lg hover:bg-violet-100 dark:hover:bg-violet-900/30 hover:text-violet-700 dark:hover:text-violet-300 transition-colors"
+              class="text-xs px-2.5 py-1 rounded-lg transition-colors"
+              :class="source.type === 'web'
+                ? 'bg-cyan-50 dark:bg-cyan-900/20 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-100 dark:hover:bg-cyan-900/30'
+                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-violet-100 dark:hover:bg-violet-900/30 hover:text-violet-700 dark:hover:text-violet-300'"
             >
+              <Globe v-if="source.type === 'web'" class="w-3 h-3 inline mr-1" />
               {{ source.file_name || source.source || '文档' }}
             </button>
-            <!-- 弹窗 -->
             <div
               v-if="expandedSourceIdx === idx"
-              class="absolute bottom-full left-0 mb-2 w-72 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl p-4 z-20"
+              class="absolute bottom-full left-0 mb-2 w-80 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl p-4 z-20"
               @click.stop
             >
               <div class="text-xs text-zinc-400 mb-1 truncate">{{ source.file_path || source.source || '' }}</div>
@@ -125,7 +132,7 @@
 
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
-import { User, Bot, Brain, ChevronDown, Cpu, Copy, Check } from 'lucide-vue-next'
+import { User, Bot, Brain, ChevronDown, Cpu, Copy, Check, Globe } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 import katex from 'katex'
@@ -151,6 +158,10 @@ const emit = defineEmits(['suggestion-click'])
 
 const isReasoningExpanded = ref(true)
 const expandedSourceIdx = ref(-1)
+
+const hasWebSource = computed(() => {
+  return message.sources?.some(s => s.type === 'web')
+})
 const copied = ref(false)
 
 // 点击外部关闭来源弹窗
