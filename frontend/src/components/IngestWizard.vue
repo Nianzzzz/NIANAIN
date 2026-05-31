@@ -28,7 +28,21 @@
           <div class="overflow-y-auto max-h-[calc(85vh-200px)] p-6">
             <!-- Step 1: 选择文档 -->
             <div v-if="step === 0">
-              <div
+              <!-- 笔记导入模式 -->
+              <div v-if="noteToImport" class="border-2 border-dashed border-emerald-300 dark:border-emerald-700 rounded-xl p-6 bg-emerald-50/50 dark:bg-emerald-900/10">
+                <div class="flex items-center gap-2 mb-3">
+                  <FileText class="w-5 h-5 text-emerald-500" />
+                  <span class="text-sm font-medium text-emerald-700 dark:text-emerald-400">从笔记导入</span>
+                </div>
+                <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{{ noteToImport.title }}</p>
+                <p class="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-3">{{ noteToImport.content }}</p>
+                <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-2">
+                  字符数: {{ noteToImport.content?.length || 0 }} | 
+                  状态: <span v-if="noteToImport.is_imported" class="text-amber-500">已导入过</span><span v-else class="text-emerald-500">未导入</span>
+                </p>
+              </div>
+              <!-- 普通文件上传模式 -->
+              <div v-else
                 @drop.prevent="handleDrop"
                 @dragover.prevent="dragOver = true"
                 @dragleave="dragOver = false"
@@ -233,16 +247,16 @@
                   </div>
                 </div>
 
-                <p class="text-xs text-zinc-400 dark:text-zinc-500 mb-3">切块预览（前 {{ Math.min(previewData.preview.length, 50) }} 块）：</p>
-                <div class="space-y-2 max-h-64 overflow-y-auto">
-                  <div v-for="chunk in previewData.preview.slice(0, 50)" :key="chunk.index"
-                    class="p-3 bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-lg">
-                    <div class="flex items-center justify-between mb-1.5">
-                      <span class="text-xs font-mono text-violet-500 dark:text-violet-400">#{{ chunk.index }}</span>
-                      <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ chunk.length }} 字</span>
+                <p class="text-xs text-zinc-400 dark:text-zinc-500 mb-3">切块预览（连贯展示，带块标记）：</p>
+                <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 max-h-96 overflow-y-auto">
+                    <div class="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">
+                        <template v-for="chunk in previewData.preview.slice(0, 50)" :key="chunk.index">
+                            <span class="inline-flex items-center gap-1 bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded text-xs font-mono mr-2 mb-1">
+                                #{{ chunk.index }} ({{ chunk.length }}字)
+                            </span>
+                            {{ chunk.text }}
+                        </template>
                     </div>
-                    <p class="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">{{ chunk.text }}</p>
-                  </div>
                 </div>
               </div>
               <div v-else class="text-center py-12 text-zinc-400 dark:text-zinc-500">
@@ -338,15 +352,16 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { X, Check, Upload, Loader2, FileText, Hash, BookOpen, Table2, Brain, Cloud, Eye } from 'lucide-vue-next'
-import { getChunkStrategies, previewChunks, confirmIngest, getAvailableModels } from '../api'
+import { ref, computed, watch } from 'vue'
+import { X, Check, Upload, Loader2, FileText, Hash, BookOpen, Table2, Brain, Cloud, Eye, ChevronDown } from 'lucide-vue-next'
+import { getChunkStrategies, previewChunks, confirmIngest, getAvailableModels, getKbConfig } from '../api'
 
-defineProps({
-  visible: { type: Boolean, default: false }
+const props = defineProps({
+  visible: { type: Boolean, default: false },
+  noteToImport: { type: Object, default: null }
 })
 
-defineEmits(['close'])
+const emit = defineEmits(['close'])
 
 const steps = ['选择文档', '切块方法', '预览结果', '确认入库']
 const step = ref(0)
@@ -362,6 +377,54 @@ const embeddingModels = ref([])
 const selectedEmbedding = ref('')
 const vlModels = ref([])
 const selectedVlModel = ref('')
+
+// 当弹窗打开时，加载默认embedding模型
+watch(() => props.visible, async (val) => {
+  if (val) {
+    // 每次打开都重新加载模型列表和默认选择，确保是最新的
+    selectedEmbedding.value = ''
+    
+    // 先尝试从后端 KB 配置读取
+    try {
+      const kbConfigRes = await getKbConfig()
+      if (kbConfigRes.config && kbConfigRes.config.embedding_model) {
+        selectedEmbedding.value = kbConfigRes.config.embedding_model
+      }
+    } catch (e) {
+      console.warn('读取 KB 配置失败:', e)
+    }
+
+    // 如果后端没有，则从 localStorage 读取
+    if (!selectedEmbedding.value) {
+      const savedModel = localStorage.getItem('nianain_retrieval_model')
+      if (savedModel) {
+        selectedEmbedding.value = savedModel
+      }
+    }
+
+    // 加载模型列表
+    try {
+      const res = await getAvailableModels('embedding')
+      const grouped = res.models || res || {}
+      const flat = []
+      if (typeof grouped === 'object' && !Array.isArray(grouped)) {
+        for (const [provider, models] of Object.entries(grouped)) {
+          for (const id of models) {
+            flat.push({ id, provider })
+          }
+        }
+      }
+      embeddingModels.value = flat
+      
+      // 确保选择的模型在列表中，否则清空选择
+      if (selectedEmbedding.value && !flat.some(m => m.id === selectedEmbedding.value)) {
+        selectedEmbedding.value = ''
+      }
+    } catch {
+      embeddingModels.value = []
+    }
+  }
+})
 
 const previewLoading = ref(false)
 const previewData = ref(null)
@@ -428,26 +491,6 @@ async function handleNext() {
         ]
       }
     }
-    if (embeddingModels.value.length === 0) {
-      try {
-        const res = await getAvailableModels('embedding')
-        const grouped = res.models || res || {}
-        const flat = []
-        if (typeof grouped === 'object' && !Array.isArray(grouped)) {
-          for (const [provider, models] of Object.entries(grouped)) {
-            for (const id of models) {
-              flat.push({ id, provider })
-            }
-          }
-        }
-        embeddingModels.value = flat
-        if (flat.length > 0 && !selectedEmbedding.value) {
-          selectedEmbedding.value = flat[0].id
-        }
-      } catch {
-        embeddingModels.value = []
-      }
-    }
     if (vlModels.value.length === 0) {
       try {
         const res = await getAvailableModels('vl')
@@ -509,12 +552,27 @@ async function handleIngest() {
     ingestResult.value = res
     if (res.status === 'completed') {
       window.dispatchEvent(new Event('kb-documents-changed'))
+      // 上传完成后，延迟重置，让用户看到成功状态，然后可以重新上传
+      setTimeout(() => {
+        resetWizard()
+      }, 2000)
     }
   } catch (e) {
     ingestResult.value = { status: 'failed', error: e.message }
   } finally {
     ingesting.value = false
   }
+}
+
+function resetWizard() {
+  step.value = 0
+  selectedFile.value = null
+  selectedStrategy.value = 'naive'
+  previewData.value = null
+  ingestResult.value = null
+  previewLoading.value = false
+  ingesting.value = false
+  resetChunkDefaults()
 }
 
 async function retryIngest() {

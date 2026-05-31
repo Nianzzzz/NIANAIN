@@ -122,6 +122,10 @@ class MilvusClient:
         """向量搜索"""
         collection = self.get_collection(collection_name)
         collection.load()
+        
+        # 先检查 collection 的总数
+        total_count = collection.num_entities
+        print(f"[Milvus] 搜索 {collection_name}，当前有 {total_count} 个实体")
 
         search_params = {"metric_type": "COSINE", "params": {}}
         if output_fields is None:
@@ -134,6 +138,8 @@ class MilvusClient:
             limit=top_k,
             output_fields=output_fields
         )
+        
+        print(f"[Milvus] 搜索返回结果: {len(results)} 批，每批结果数: {[len(r) for r in results] if results else 0}")
         return results
 
     def query(

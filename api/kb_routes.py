@@ -143,6 +143,7 @@ async def list_documents(
                 "file_size": d.file_size,
                 "status": d.status.value if d.status else None,
                 "chunk_count": d.chunk_count,
+                "embedding_model": d.embedding_model,
                 "created_at": d.created_at.isoformat() if d.created_at else None,
                 "error_message": d.error_message
             } for d in docs],
@@ -213,7 +214,9 @@ async def get_document_chunks(
         if not doc:
             raise HTTPException(404, "文档不存在")
 
-        # 从 Milvus 查询切块
+        flat_chunks = []
+
+        # 先尝试从 Milvus 查询切块
         try:
             milvus = get_milvus_client()
             results = milvus.query(
@@ -225,9 +228,10 @@ async def get_document_chunks(
 
             # 去重并平铺
             seen = set()
-            flat_chunks = []
             for i, r in enumerate(results):
                 text = str(r.get("chunk_text", ""))
+                if not text:
+                    continue
                 key = text[:80]
                 if key in seen:
                     continue
@@ -237,22 +241,62 @@ async def get_document_chunks(
                     "text": text,
                     "length": len(text),
                 })
-
-            chunks = {
-                "items": flat_chunks,
-                "total": len(flat_chunks),
-            }
         except Exception as e:
-            chunks = {
-                "items": [],
-                "total": 0,
-                "error": str(e)
-            }
+            print(f"[Milvus] 查询切块失败: {e}")
+
+        # 如果 Milvus 里没查到，尝试从原始文件重新切块
+        if not flat_chunks:
+            try:
+                from rag.loader import DocumentLoader
+                from rag.chunker import get_chunker
+
+                file_path = doc.file_path
+                if file_path and Path(file_path).exists():
+                    # 加载文档
+                    loader = DocumentLoader()
+                    documents = loader.load(file_path)
+
+                    # 分块
+                    strategy = doc.chunk_strategy or "naive"
+                    chunker = get_chunker(strategy)
+                    all_chunks = []
+                    for doc_data in documents:
+                        chunks = chunker.chunk_text(doc_data["text"], metadata={
+                            "source": doc_data.get("source", file_path),
+                            "file_name": doc.title,
+                            "file_path": file_path
+                        })
+                        all_chunks.extend(chunks)
+
+                    # 构建 flat_chunks
+                    seen = set()
+                    for i, chunk in enumerate(all_chunks):
+                        text = str(chunk.get("chunk_text", ""))
+                        if not text:
+                            continue
+                        key = text[:80]
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        flat_chunks.append({
+                            "index": len(flat_chunks),
+                            "text": text,
+                            "length": len(text),
+                        })
+                else:
+                    print(f"[Chunks] 原始文件不存在: {file_path}")
+            except Exception as e2:
+                print(f"[Chunks] 重新切块失败: {e2}")
+
+        chunks = {
+            "items": flat_chunks,
+            "total": len(flat_chunks),
+        }
 
         return {
             "doc_id": doc.id,
             "title": doc.title,
-            "chunk_count": doc.chunk_count,
+            "chunk_count": doc.chunk_count or len(flat_chunks),
             "chunks": chunks
         }
     finally:
@@ -280,8 +324,32 @@ async def get_kb_config(current_user: User = Depends(get_current_user)):
         session.close()
 
 
+@router.get("/kb/list")
+async def list_knowledge_bases(current_user: User = Depends(get_current_user)):
+    """获取知识库列表"""
+    session = _get_db()
+    try:
+        kbs = session.query(KnowledgeBase).filter(
+            KnowledgeBase.created_by == current_user.id
+        ).all()
+        return {
+            "knowledge_bases": [
+                {
+                    "id": kb.id,
+                    "name": kb.name,
+                    "description": kb.description,
+                    "doc_count": len(kb.documents) if kb.documents else 0
+                }
+                for kb in kbs
+            ]
+        }
+    finally:
+        session.close()
+
+
 class KBConfigUpdateRequest(BaseModel):
     embedding_model: Optional[str] = None
+    suggestion_model: Optional[str] = None
 
 
 @router.put("/kb/config")
@@ -302,6 +370,8 @@ async def update_kb_config(
             from rag.llm_factory import get_embedding_dimension
             config["embedding_model"] = request.embedding_model
             config["embedding_dimension"] = get_embedding_dimension(request.embedding_model)
+        if request.suggestion_model is not None:
+            config["suggestion_model"] = request.suggestion_model
         kb.config = config
         session.commit()
 
@@ -360,16 +430,18 @@ async def preview_chunks(
             })
             all_chunks.extend(chunks)
 
-        # 构建预览（每个块取前 200 字）
+        # 构建预览（完整文本，提供连贯展示）
         preview = []
+        full_text_parts = []
         for i, c in enumerate(all_chunks[:200]):  # 最多预览 200 块
             text = c.get("chunk_text", "")
             preview.append({
                 "index": i,
-                "text": text[:200] + ("..." if len(text) > 200 else ""),
+                "text": text,
                 "length": len(text),
                 "parent_id": c.get("parent_id", 0),
             })
+            full_text_parts.append(text)
 
         return {
             "file_name": file.filename,
@@ -379,6 +451,7 @@ async def preview_chunks(
             "chunk_overlap": chunk_overlap,
             "total_chunks": len(all_chunks),
             "preview": preview,
+            "full_text": "\n\n".join(full_text_parts),
             "temp_file": safe_name,
         }
     except Exception as e:
@@ -414,14 +487,13 @@ async def confirm_ingest(
             session.add(kb)
             session.flush()
 
-        # 存储 embedding 模型到 KB 配置
+        # 更新 KB 配置中的 embedding 模型（始终使用最新选择的模型）
         if request.embedding_model:
             from rag.llm_factory import get_embedding_dimension
             kb_config = kb.config or {}
-            if "embedding_model" not in kb_config:
-                kb_config["embedding_model"] = request.embedding_model
-                kb_config["embedding_dimension"] = get_embedding_dimension(request.embedding_model)
-                kb.config = kb_config
+            kb_config["embedding_model"] = request.embedding_model
+            kb_config["embedding_dimension"] = get_embedding_dimension(request.embedding_model)
+            kb.config = kb_config
 
         ext = Path(request.file_name).suffix.lower()
         doc_type_map = {'.md': 'md', '.txt': 'txt', '.pdf': 'pdf', '.docx': 'docx'}
@@ -435,6 +507,7 @@ async def confirm_ingest(
             file_size=file_path.stat().st_size,
             status=DocStatus.PROCESSING,
             chunk_strategy=request.chunk_strategy,
+            embedding_model=request.embedding_model,
         )
         session.add(doc)
         session.commit()
@@ -543,20 +616,20 @@ def _process_document(doc: KnowledgeBaseDocument, file_path: str, embedding_mode
     if not all_chunks:
         raise ValueError("文档分块结果为空，请检查文档内容")
 
-    # 向量化
+    # 向量化（严格使用用户选择的模型，失败直接报错）
     texts = [c["chunk_text"] for c in all_chunks]
 
     if embedding_model:
-        # 远程 embedding API
         from rag.llm_factory import get_llm_factory
         factory = get_llm_factory()
-        embeddings_list = factory.embed_sync(texts, embedding_model)
+        try:
+            embeddings_list = factory.embed_sync(texts, embedding_model)
+        except Exception as e:
+            raise ValueError(f"Embedding 模型 {embedding_model} 调用失败: {e}。请检查 API Key 是否配置正确，或切换其他 Embedding 模型。")
     else:
-        # 本地 SentenceTransformer
-        from sentence_transformers import SentenceTransformer
-        import torch
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        model = SentenceTransformer(settings.embedding_model_path, device=device)
+        # 未指定模型时使用本地 BGE-M3
+        from rag.retriever import get_shared_embedding_model
+        model = get_shared_embedding_model()
         embeddings_list = model.encode(texts, normalize_embeddings=True)
 
     # 从实际 embedding 结果获取维度（而非硬编码）

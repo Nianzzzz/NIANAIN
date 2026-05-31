@@ -158,27 +158,38 @@ def get_intent_router_singleton():
 
 
 def get_retriever_singleton():
-    """获取检索器单例（从 KB config 或 localStorage 检索模型设置读取 embedding 模型）"""
+    """获取检索器单例（从 KB config 读取 embedding 模型和检索模式设置）"""
     global _retriever
     if _retriever is None:
         embedding_model = None
+        retrieval_mode = "hybrid"
         try:
             from database.mysql_client import get_mysql_client
-            from database.models import KnowledgeBase
+            from database.models import KnowledgeBase, SystemConfig
             session = get_mysql_client().get_session()
             try:
                 kb = session.query(KnowledgeBase).first()
-                if kb and kb.config and kb.config.get("embedding_model"):
-                    embedding_model = kb.config["embedding_model"]
+                if kb and kb.config:
+                    if kb.config.get("embedding_model"):
+                        embedding_model = kb.config["embedding_model"]
+                        print(f"[Retriever] 使用 KB 配置的 embedding 模型: {embedding_model}")
+                configs = session.query(SystemConfig).all()
+                for cfg in configs:
+                    if cfg.config_key == "retrieval_retrieval_mode":
+                        retrieval_mode = cfg.config_value or "hybrid"
+                        print(f"[Retriever] 使用检索模式: {retrieval_mode}")
+                        break
             finally:
                 session.close()
         except Exception as e:
-            print(f"[Retriever] 读取 KB embedding 配置失败: {e}")
+            print(f"[Retriever] 读取 KB 配置失败: {e}")
         try:
-            _retriever = RAGRetriever(use_hyde=True, use_rerank=True, embedding_model=embedding_model)
+            _retriever = RAGRetriever(use_hyde=True, use_rerank=True, embedding_model=embedding_model, retrieval_mode=retrieval_mode)
+            print(f"[Retriever] 检索器初始化成功, embedding_model={embedding_model}, retrieval_mode={retrieval_mode}")
         except Exception as e:
             print(f"[Retriever] 初始化检索器失败: {e}")
-            # 返回一个空壳 retriever，retrieve 返回空结果
+            import traceback
+            traceback.print_exc()
             _retriever = _FallbackRetriever()
     return _retriever
 
@@ -437,7 +448,14 @@ async def ask_question(
             llm_factory = get_llm_factory_singleton()
             from datetime import datetime
             today = datetime.now().strftime("%Y年%m月%d日")
-            system_prompt = f"你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。今天是 {today}。保持友好、专业的语气。"
+            system_prompt = f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。
+今天是 {today}。
+
+【极其重要的要求】
+- 只有当用户说问候语（如“你好”、“hello”、“hi”、“哈喽”、“嗨”等）的时候，你才可以在开头说“你好！我是 NIANAIN。”
+- 对于用户的任何其他问题或请求，直接回答即可，不要在开头说问候语！
+
+保持友好、专业的语气。"""
 
             llm_response = await llm_factory.generate(
                 model_name=request.model_name or "qwen-max",
@@ -508,29 +526,45 @@ SUGGESTION_PROMPT = """根据用户的问题和助手的回答，生成 2-3 条�
 直接输出 JSON 数组，不要其他内容：["建议1", "建议2"]"""
 
 
-async def _generate_suggestions(question: str, answer: str) -> list:
+async def _generate_suggestions(question: str, answer: str, user_id: int) -> list:
     """用轻量模型生成后续学习建议"""
+    factory = get_llm_factory_singleton()
+    # 从用户配置获取模型，默认 qwen-turbo
+    from database.mysql_client import get_mysql_client
+    from database.models import KnowledgeBase
+    model_name = "qwen-turbo"
     try:
-        factory = get_llm_factory_singleton()
-        prompt = SUGGESTION_PROMPT.format(
-            question=question[:200],
-            answer=answer[:600]
-        )
-        response = await asyncio.wait_for(
-            factory.generate("qwen-turbo", prompt, [], system_prompt="你是一个学习引导助手。只输出JSON数组，不要其他内容。"),
-            timeout=8
-        )
-        text = response.content.strip()
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-            text = text.strip()
-        items = json.loads(text)
-        if isinstance(items, list) and all(isinstance(s, str) for s in items):
-            return [s.strip() for s in items if s.strip()][:3]
-    except (json.JSONDecodeError, asyncio.TimeoutError, Exception):
-        pass
+        session = get_mysql_client().get_session()
+        kb = session.query(KnowledgeBase).filter(KnowledgeBase.created_by == user_id).first()
+        if kb and kb.config and "suggestion_model" in kb.config:
+            model_name = kb.config["suggestion_model"]
+    finally:
+        session.close()
+    
+    # 尝试多个模型，避免单个模型失败
+    models_to_try = [model_name, "qwen-turbo", "deepseek-chat"]
+    for m in models_to_try:
+        try:
+            prompt = SUGGESTION_PROMPT.format(
+                question=question[:200],
+                answer=answer[:600]
+            )
+            response = await asyncio.wait_for(
+                factory.generate(m, prompt, [], system_prompt="你是一个学习引导助手。只输出JSON数组，不要其他内容。"),
+                timeout=8
+            )
+            text = response.content.strip()
+            if text.startswith("```"):
+                text = text.split("```")[1]
+                if text.startswith("json"):
+                    text = text[4:]
+                text = text.strip()
+            items = json.loads(text)
+            if isinstance(items, list) and all(isinstance(s, str) for s in items):
+                return [s.strip() for s in items if s.strip()][:3]
+        except Exception as e:
+            print(f"[Suggestion] 模型 {m} 失败: {e}")
+            continue
     return []
 
 
@@ -569,7 +603,7 @@ async def ask_question_stream(
                 llm_factory = get_llm_factory_singleton()
                 from datetime import datetime
                 today = datetime.now().strftime("%Y年%m月%d日")
-                system_prompt = f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。今天是 {today}。保持友好、专业的语气。
+                system_prompt = f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。今天是 {today}。保持友好、专业的语气，不要每次都做自我介绍。
 
 回答规则：
 1. 如果获取到联网搜索结果，必须基于搜索结果回答，并注明信息的时间范围。引用来源时使用方括号序号如 [1]、[2]，不要直接粘贴网址
@@ -606,7 +640,7 @@ async def ask_question_stream(
                     yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
                     idx += 1
 
-                suggestions = await _generate_suggestions(request.question, full_answer)
+                suggestions = await _generate_suggestions(request.question, full_answer, current_user.id)
                 if suggestions:
                     yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
@@ -656,7 +690,7 @@ async def ask_question_stream(
                     for i in range(0, len(answer), chunk_size):
                         yield f"data: {json.dumps({'type': 'token', 'content': answer[i:i+chunk_size], 'index': i // chunk_size})}\n\n"
                         await asyncio.sleep(0.005)
-                    suggestions = await _generate_suggestions(request.question, answer)
+                    suggestions = await _generate_suggestions(request.question, answer, current_user.id)
                     if suggestions:
                         yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'type': 'end', 'model_used': 'cache' if cache_hit else 'faq'})}\n\n"
@@ -693,23 +727,49 @@ async def ask_question_stream(
 
                     yield f"data: {json.dumps({'type': 'done', 'intent': intent, 'sources': sources, 'cache_hit': False, 'faq_hit': False})}\n\n"
 
-                    # 流式 LLM 生成（只调用一次）
-                    llm_factory = get_llm_factory_singleton()
-                    idx = 0
-                    full_answer = ""
-                    async for chunk in llm_factory.generate_stream(
-                        model_name=request.model_name or "qwen-max",
-                        query=request.question,
-                        context_docs=retrieved_docs,
-                        history=request.history
-                    ):
-                        full_answer += chunk.get("content", "")
-                        yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
-                        idx += 1
-                    suggestions = await _generate_suggestions(request.question, full_answer)
-                    if suggestions:
-                        yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
-                    yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
+                    # 如果启用了知识库但没有检索到文档，给出提示
+                    if request.kb_enabled and len(retrieved_docs) == 0:
+                        idx = 0
+                        embedding_info = ""
+                        try:
+                            from database.mysql_client import get_mysql_client
+                            from database.models import KnowledgeBase
+                            _session = get_mysql_client().get_session()
+                            try:
+                                _kb = _session.query(KnowledgeBase).first()
+                                if _kb and _kb.config:
+                                    _em = _kb.config.get("embedding_model", "")
+                                    if _em:
+                                        embedding_info = f"当前知识库使用 {_em} 切块，请确保检索模型与切块模型一致。"
+                            finally:
+                                _session.close()
+                        except:
+                            pass
+                        answer = f"知识库中未找到相关内容。{embedding_info}您可以尝试：1. 在右侧「检索模型设置」中切换与知识库一致的 Embedding 模型；2. 调整问题描述；3. 上传更多相关文档。"
+                        chunk_size = 20
+                        for i in range(0, len(answer), chunk_size):
+                            yield f"data: {json.dumps({'type': 'token', 'content': answer[i:i+chunk_size], 'index': idx})}\n\n"
+                            idx += 1
+                            await asyncio.sleep(0.005)
+                        yield f"data: {json.dumps({'type': 'end', 'model_used': 'none'})}\n\n"
+                    else:
+                        # 流式 LLM 生成（只调用一次）
+                        llm_factory = get_llm_factory_singleton()
+                        idx = 0
+                        full_answer = ""
+                        async for chunk in llm_factory.generate_stream(
+                            model_name=request.model_name or "qwen-max",
+                            query=request.question,
+                            context_docs=retrieved_docs,
+                            history=request.history
+                        ):
+                            full_answer += chunk.get("content", "")
+                            yield f"data: {json.dumps({**chunk, 'index': idx})}\n\n"
+                            idx += 1
+                        suggestions = await _generate_suggestions(request.question, full_answer, current_user.id)
+                        if suggestions:
+                            yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions}, ensure_ascii=False)}\n\n"
+                        yield f"data: {json.dumps({'type': 'end', 'model_used': request.model_name or 'qwen-max'})}\n\n"
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
@@ -732,7 +792,10 @@ async def get_available_models(
 ):
     """获取可用模型列表（可选 type 过滤: chat/embedding/vl/rerank/audio）"""
     load_user_providers_from_db(current_user.id)
-    return {"models": get_llm_models(type)}
+    models = get_llm_models(type)
+    result = {"models": models}
+    print(f"[DEBUG] /models?type={type} -> 返回完整 JSON: {result}")
+    return result
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -786,37 +849,126 @@ class SystemConfigResponse(BaseModel):
     faq: dict
 
 _DEFAULT_CONFIG = {
-    "retrieval": {"top_k": 5, "rerank_top_k": 3, "sparse_threshold": 0.92, "sparse_weight": 0.3, "dense_weight": 0.7},
-    "model": {"default_model": "qwen-max", "temperature": 0.7, "max_tokens": 8192},
+    "retrieval": {"top_k": 5, "rerank_top_k": 3, "sparse_threshold": 0.92, "sparse_weight": 0.3, "dense_weight": 0.7, "retrieval_mode": "hybrid"},
+    "model": {"default_model": "qwen-max", "temperature": 0.7, "top_p": 0.9, "max_tokens": 8192},
     "cache": {"redis_ttl": 3600},
     "faq": {"auto_add_threshold": 3, "auto_add_window": 86400}
 }
 
 
+class SystemConfigUpdateRequest(BaseModel):
+    """系统配置更新请求"""
+    retrieval: Optional[dict] = None
+    model: Optional[dict] = None
+    cache: Optional[dict] = None
+    faq: Optional[dict] = None
+
+
 @router.get("/settings")
 async def get_settings():
-    """获取系统配置"""
+    """获取系统配置（优先从数据库读取）"""
+    from database.mysql_client import get_mysql_client
+    from database.models import SystemConfig
+
+    mysql = get_mysql_client()
+    session = mysql.get_session()
+    db_configs = {}
+    try:
+        configs = session.query(SystemConfig).all()
+        for cfg in configs:
+            db_configs[cfg.config_key] = cfg.config_value
+    finally:
+        session.close()
+
+    # 辅助函数：从 db_configs 读取值，没有则返回默认值
+    def get_val(key, default):
+        val = db_configs.get(key)
+        if val is None:
+            return default
+        # 尝试转换类型
+        try:
+            if isinstance(default, bool):
+                return val.lower() in ("true", "1", "yes", "on")
+            elif isinstance(default, int):
+                return int(val)
+            elif isinstance(default, float):
+                return float(val)
+            else:
+                return val
+        except:
+            return default
+
     return {
         "retrieval": {
-            "top_k": settings.top_k,
-            "rerank_top_k": settings.rerank_top_k,
-            "sparse_threshold": settings.sparse_threshold,
-            "sparse_weight": settings.sparse_weight,
-            "dense_weight": settings.dense_weight,
+            "top_k": get_val("retrieval_top_k", settings.top_k),
+            "rerank_top_k": get_val("retrieval_rerank_top_k", settings.rerank_top_k),
+            "sparse_threshold": get_val("retrieval_sparse_threshold", settings.sparse_threshold),
+            "sparse_weight": get_val("retrieval_sparse_weight", settings.sparse_weight),
+            "dense_weight": get_val("retrieval_dense_weight", settings.dense_weight),
+            "retrieval_mode": get_val("retrieval_retrieval_mode", "hybrid"),
         },
         "model": {
-            "default_model": settings.default_model,
-            "temperature": settings.default_temperature,
-            "max_tokens": settings.default_max_tokens,
+            "default_model": get_val("model_default_model", settings.default_model),
+            "temperature": get_val("model_temperature", settings.default_temperature),
+            "top_p": get_val("model_top_p", getattr(settings, "default_top_p", 0.9)),
+            "max_tokens": get_val("model_max_tokens", settings.default_max_tokens),
         },
         "cache": {
-            "redis_ttl": settings.redis_cache_ttl,
+            "redis_ttl": get_val("cache_redis_ttl", settings.redis_cache_ttl),
         },
         "faq": {
-            "auto_add_threshold": settings.faq_auto_add_threshold,
-            "auto_add_window": settings.faq_auto_add_window,
+            "auto_add_threshold": get_val("faq_auto_add_threshold", settings.faq_auto_add_threshold),
+            "auto_add_window": get_val("faq_auto_add_window", settings.faq_auto_add_window),
         }
     }
+
+
+@router.post("/settings")
+async def update_settings(request: SystemConfigUpdateRequest):
+    """更新系统配置（保存到 system_configs 表）"""
+    from database.mysql_client import get_mysql_client
+    from database.models import SystemConfig
+
+    mysql = get_mysql_client()
+    session = mysql.get_session()
+    try:
+        configs_to_save = {}
+
+        # 处理 retrieval 配置
+        if request.retrieval:
+            for k, v in request.retrieval.items():
+                configs_to_save[f"retrieval_{k}"] = str(v)
+        # 处理 model 配置
+        if request.model:
+            for k, v in request.model.items():
+                configs_to_save[f"model_{k}"] = str(v)
+        # 处理 cache 配置
+        if request.cache:
+            for k, v in request.cache.items():
+                configs_to_save[f"cache_{k}"] = str(v)
+        # 处理 faq 配置
+        if request.faq:
+            for k, v in request.faq.items():
+                configs_to_save[f"faq_{k}"] = str(v)
+
+        # 更新或插入数据库
+        for key, value in configs_to_save.items():
+            existing = session.query(SystemConfig).filter(
+                SystemConfig.config_key == key
+            ).first()
+            if existing:
+                existing.config_value = value
+            else:
+                session.add(SystemConfig(
+                    config_key=key,
+                    config_value=value,
+                    description=f"系统配置: {key}"
+                ))
+        session.commit()
+
+        return {"message": "配置已更新", "settings": request}
+    finally:
+        session.close()
 
 
 @router.post("/settings/reset")

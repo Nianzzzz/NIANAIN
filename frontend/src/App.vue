@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted } from 'vue'
+import { ref, computed, reactive, onMounted, watch } from 'vue'
 import Sidebar from './components/Sidebar.vue'
 import ChatWindow from './components/ChatWindow.vue'
 import AuthModal from './components/AuthModal.vue'
@@ -131,28 +131,80 @@ onMounted(async () => {
 })
 
 function onAuthSuccess(result) {
-  // 清除上一次登录的会话偏好
-  localStorage.removeItem('nianain_kb_enabled')
-  localStorage.removeItem('nianain_selected_model')
-  // 关闭所有弹窗/面板
+  // 【关键修复】清除上一次登录的所有配置项（保留用户设置和历史记录）
+  const userId = result.user?.id
+  const keepKeys = [
+    'nianain_token',
+    'nianain_theme',
+    'nianain_font_size',
+    'nianain_show_message_nav',
+    'nianain_suggestions',
+    'nianain_default_model',
+    'nianain_retrieval_model',
+    'nianain_retrieval_mode',
+    'nianain_vl_model',
+    'nianain_rerank_model',
+    'nianain_audio_model',
+    'nianain_image_model',
+    'nianain_coder_model',
+    'nianain_kb_enabled',
+    'nianain_web_search',
+    'nianain_avatar_color',
+    'nianain_display_name',
+    'nianain_right_panel',
+  ]
+  if (userId) keepKeys.push(`nianain_history_${userId}`)
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i)
+    if (key && !keepKeys.includes(key)) {
+      localStorage.removeItem(key)
+    }
+  }
+  // 重置应用状态
   settingsModalOpen.value = false
   rightPanelOpen.value = false
   notesPanelOpen.value = false
+  sessions.value = []
+  Object.keys(messages).forEach(k => delete messages[k])
+  currentSessionId.value = null
   currentUser.value = result.user
   isLoggedIn.value = true
   authChecking.value = false
   applyTheme(localStorage.getItem('nianain_theme') || 'dark')
   authHandled.value = true
-  // 恢复历史会话，再新建一个对话作为当前页面
+  // 恢复该用户的历史会话，再新建一个对话
   restoreHistory()
   createNewChat()
 }
 
 function handleLogout() {
   clearAuthToken()
-  // 清除用户会话偏好（重新登录时重置）
-  localStorage.removeItem('nianain_kb_enabled')
-  localStorage.removeItem('nianain_selected_model')
+  // 【关键修复】清除所有用户配置项（保留用户设置）
+  const keepKeys = [
+    'nianain_theme',
+    'nianain_font_size',
+    'nianain_show_message_nav',
+    'nianain_suggestions',
+    'nianain_default_model',
+    'nianain_retrieval_model',
+    'nianain_retrieval_mode',
+    'nianain_vl_model',
+    'nianain_rerank_model',
+    'nianain_audio_model',
+    'nianain_image_model',
+    'nianain_coder_model',
+    'nianain_kb_enabled',
+    'nianain_web_search',
+    'nianain_avatar_color',
+    'nianain_display_name',
+    'nianain_right_panel',
+  ]
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i)
+    if (key && !keepKeys.includes(key)) {
+      localStorage.removeItem(key)
+    }
+  }
   // 刷新页面，清除 Teleport 残留 DOM 并回到登录界面
   window.location.reload()
 }
@@ -195,10 +247,15 @@ function applyTheme(theme) {
 }
 
 // ========== 右侧面板 ==========
-const rightPanelOpen = ref(false)
+const rightPanelOpen = ref(localStorage.getItem('nianain_right_panel') === 'true')
 const notesPanelOpen = ref(false)
 const settingsModalOpen = ref(false)
 const wizardOpen = ref(false)
+
+// 持久化右侧面板状态
+watch(rightPanelOpen, (val) => {
+  localStorage.setItem('nianain_right_panel', val)
+})
 
 const activePanel = computed(() => {
   if (rightPanelOpen.value) return 'knowledge'
@@ -349,7 +406,10 @@ async function handleSend(text, selectedModel, webSearch = false, kbEnabled = fa
         msgRef.content += data.content
       },
       onDone(data) {
-        if (data.sources) msgRef.sources = data.sources
+        console.log('[RAG] done event:', JSON.stringify(data))
+        if (data.sources && data.sources.length > 0) {
+          msgRef.sources = data.sources
+        }
         msgRef.intent = data.intent
       },
       onSuggestions(data) {

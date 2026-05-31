@@ -56,6 +56,19 @@
           <p v-if="currentRetrievalModel" class="text-[10px] text-zinc-400 dark:text-zinc-600">
             当前: {{ currentRetrievalModel }}
           </p>
+          
+          <div class="mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <p class="text-[11px] text-zinc-400 dark:text-zinc-500 mb-2">选择检索模式：</p>
+            <select 
+              v-model="currentRetrievalMode" 
+              @change="saveRetrievalMode"
+              class="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300 focus:outline-none focus:ring-2 focus:ring-violet-600"
+            >
+              <option value="hybrid">混合检索（推荐）</option>
+              <option value="dense">向量检索（语义）</option>
+              <option value="sparse">关键词检索（BM25）</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -85,6 +98,7 @@
                   <span v-if="doc.status === 'failed'" class="text-red-400 ml-1" :title="doc.error_message">· 导入失败</span>
                   <span v-else-if="doc.status === 'completed'" class="text-emerald-500 ml-1">· {{ doc.chunk_count || 0 }} 块</span>
                   <span v-else-if="doc.status === 'pending' || doc.status === 'processing'" class="text-amber-400 ml-1">· 处理中</span>
+                  <span v-if="doc.embedding_model" class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400" :title="'切块使用: ' + doc.embedding_model">{{ formatEmbeddingModel(doc.embedding_model) }}</span>
                 </p>
               </div>
               <button
@@ -108,6 +122,22 @@
                   <h3 class="text-base font-semibold text-zinc-800 dark:text-zinc-100">{{ chunkViewerDoc?.title || '文档分块' }}</h3>
                   <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">共 {{ chunkViewerData?.total || 0 }} 个分块</p>
                 </div>
+                <div class="flex items-center gap-2">
+                  <button
+                    @click="viewMode = 'markdown'"
+                    class="px-3 py-1.5 text-xs rounded-lg transition-all"
+                    :class="viewMode === 'markdown' ? 'bg-violet-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'"
+                  >
+                    Markdown
+                  </button>
+                  <button
+                    @click="viewMode = 'raw'"
+                    class="px-3 py-1.5 text-xs rounded-lg transition-all"
+                    :class="viewMode === 'raw' ? 'bg-violet-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'"
+                  >
+                    原文
+                  </button>
+                </div>
                 <button @click="chunkViewerOpen = false" class="p-1.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg transition-colors">
                   <X class="w-5 h-5" />
                 </button>
@@ -118,15 +148,12 @@
                 </div>
                 <div v-else-if="chunkViewerData?.error" class="text-center py-12 text-red-400">{{ chunkViewerData.error }}</div>
                 <div v-else-if="!chunkViewerData?.items?.length" class="text-center py-12 text-zinc-400">暂无分块数据</div>
-                <div v-else class="space-y-3">
-                  <div v-for="chunk in chunkViewerData.items" :key="chunk.index"
-                    class="p-4 bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-xl">
-                    <div class="flex items-center justify-between mb-2">
-                      <span class="text-xs font-mono text-violet-500 dark:text-violet-400">#{{ chunk.index + 1 }}</span>
-                      <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ chunk.length }} 字符</span>
-                    </div>
-                    <p class="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">{{ chunk.text }}</p>
+                <div v-else class="space-y-4">
+                  <!-- 连贯展示，像 Markdown 笔记一样 -->
+                  <div v-if="viewMode === 'markdown'" class="prose prose-sm dark:prose-invert max-w-none">
+                    <div v-html="renderMarkdown(chunkViewerData.items.map(c => c.text).join('\n\n---\n\n'))"></div>
                   </div>
+                  <p v-else class="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">{{ chunkViewerData.items.map(c => c.text).join('\n\n') }}</p>
                 </div>
               </div>
             </div>
@@ -140,7 +167,25 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { Upload, FileText, Trash2, ChevronRight, Database, Settings, Check, Cloud, X, Loader2 } from 'lucide-vue-next'
-import { listDocuments, getDocumentChunks, deleteDocument, getAvailableModels } from '../api'
+import { listDocuments, getDocumentChunks, deleteDocument, getAvailableModels, getKbConfig, setKbConfig } from '../api'
+import MarkdownIt from 'markdown-it'
+import hljs from 'highlight.js'
+import 'highlight.js/styles/github-dark.min.css'
+
+const md = new MarkdownIt({
+  highlight: function (str, lang) {
+    if (lang && hljs.getLanguage(lang)) {
+      try {
+        return hljs.highlight(str, { language: lang }).value;
+      } catch (__) {}
+    }
+    return '';
+  }
+})
+
+function renderMarkdown(text) {
+  return md.render(text);
+}
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -156,11 +201,15 @@ const chunkViewerOpen = ref(false)
 const chunkViewerDoc = ref(null)
 const chunkViewerData = ref(null)
 const chunkViewerLoading = ref(false)
+const viewMode = ref('markdown')
 
 // 检索模型
 const showRetrievalModel = ref(false)
 const retrievalModels = ref([])
 const currentRetrievalModel = ref(localStorage.getItem('nianain_retrieval_model') || '')
+
+// 检索模式
+const currentRetrievalMode = ref(localStorage.getItem('nianain_retrieval_mode') || 'hybrid')
 
 async function loadDocs() {
   try {
@@ -170,6 +219,19 @@ async function loadDocs() {
     docs.value = []
   }
 }
+
+// 监听知识库文档变更事件
+function onKbDocumentsChanged() {
+  loadDocs()
+}
+
+onMounted(() => {
+  window.addEventListener('kb-documents-changed', onKbDocumentsChanged)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('kb-documents-changed', onKbDocumentsChanged)
+})
 
 async function openChunkViewer(doc) {
   chunkViewerDoc.value = doc
@@ -209,18 +271,56 @@ async function loadRetrievalModels() {
       }
     }
     retrievalModels.value = flat
+    
+    // 优先从后端 KB 配置读取当前 embedding 模型
+    if (!currentRetrievalModel.value) {
+      try {
+        const kbConfig = await getKbConfig()
+        if (kbConfig.config && kbConfig.config.embedding_model) {
+          currentRetrievalModel.value = kbConfig.config.embedding_model
+          localStorage.setItem('nianain_retrieval_model', kbConfig.config.embedding_model)
+        }
+      } catch (e) {
+        console.warn('读取 KB 配置失败:', e)
+      }
+    }
+    
+    // 如果仍然没有选择，默认选择第一个
     if (!currentRetrievalModel.value && flat.length > 0) {
       currentRetrievalModel.value = flat[0].id
       localStorage.setItem('nianain_retrieval_model', flat[0].id)
+      // 自动保存到后端 KB 配置
+      await saveRetrievalModelToBackend(flat[0].id)
     }
-  } catch {
+  } catch (e) {
+    console.error('加载 embedding 模型列表失败:', e)
     retrievalModels.value = []
   }
 }
 
-function setRetrievalModel(modelId) {
+async function saveRetrievalModelToBackend(modelId) {
+  try {
+    await setKbConfig({ embedding_model: modelId })
+  } catch (e) {
+    console.error('保存 embedding 模型配置失败:', e)
+  }
+}
+
+async function saveRetrievalMode() {
+  localStorage.setItem('nianain_retrieval_mode', currentRetrievalMode.value)
+  try {
+    await updateSettings({ retrieval_retrieval_mode: currentRetrievalMode.value })
+    console.log('检索模式已保存:', currentRetrievalMode.value)
+  } catch (e) {
+    console.error('保存检索模式失败:', e)
+  }
+}
+
+async function setRetrievalModel(modelId) {
   currentRetrievalModel.value = modelId
   localStorage.setItem('nianain_retrieval_model', modelId)
+  // 保存到后端 KB 配置
+  await saveRetrievalModelToBackend(modelId)
   window.dispatchEvent(new CustomEvent('retrieval-model-changed', { detail: { model: modelId } }))
 }
 
@@ -235,6 +335,15 @@ function formatDocTime(t) {
   if (!t) return ''
   const d = new Date(t)
   return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`
+}
+
+function formatEmbeddingModel(model) {
+  if (!model) return ''
+  // 缩短显示：text-embedding-v3 → v3, bge-m3 → bge-m3
+  const parts = model.split('/')
+  const name = parts[parts.length - 1]
+  if (name.startsWith('text-embedding-')) return name.replace('text-embedding-', '')
+  return name
 }
 
 watch(() => props.visible, (val) => {
@@ -279,5 +388,118 @@ onUnmounted(() => {
 .modal-leave-to > div {
   transform: scale(0.95) translateY(10px);
   opacity: 0;
+}
+
+.prose {
+  max-width: 100%;
+}
+
+:deep(.prose h1), :deep(.prose h2), :deep(.prose h3), :deep(.prose h4), :deep(.prose h5), :deep(.prose h6) {
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary, #27272a);
+}
+
+:deep(.prose h1) {
+  font-size: 1.5rem;
+}
+:deep(.prose h2) {
+  font-size: 1.25rem;
+}
+:deep(.prose h3) {
+  font-size: 1.125rem;
+}
+
+:deep(.prose p) {
+  margin-bottom: 0.75rem;
+  line-height: 1.6;
+  color: var(--text-primary, #27272a);
+}
+
+:deep(.prose ul), :deep(.prose ol) {
+  padding-left: 1.5rem;
+  margin-bottom: 0.75rem;
+  color: var(--text-primary, #27272a);
+}
+
+:deep(.prose li) {
+  margin-bottom: 0.25rem;
+}
+
+:deep(.prose code) {
+  background: rgba(0,0,0,0.05);
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+  font-family: monospace;
+  font-size: 0.875rem;
+  color: #dc2626;
+}
+
+:deep(.prose pre) {
+  padding: 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  background: #1e1e1e;
+  margin-bottom: 0.75rem;
+}
+
+:deep(.prose pre code) {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+:deep(.dark .prose h1), :deep(.dark .prose h2), :deep(.dark .prose h3), :deep(.dark .prose h4), :deep(.dark .prose h5), :deep(.dark .prose h6), 
+:deep(.dark .prose p), :deep(.dark .prose ul), :deep(.dark .prose ol), :deep(.dark .prose li) {
+  color: #fafafa;
+}
+
+:deep(.dark .prose code) {
+  background: rgba(255,255,255,0.1);
+  color: #fca5a5;
+}
+
+:deep(.dark .prose pre) {
+  background: #27272a;
+}
+
+:deep(.prose pre code) {
+  background: transparent;
+  padding: 0;
+  color: #d4d4d4;
+}
+
+:deep(.prose blockquote) {
+  border-left: 4px solid #8b5cf6;
+  padding-left: 1rem;
+  margin-left: 0;
+  color: #6b7280;
+}
+
+:deep(.prose table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 0.75rem;
+}
+
+:deep(.prose th), :deep(.prose td) {
+  border: 1px solid #e5e7eb;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+:deep(.prose th) {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+:deep(.dark .prose th) {
+  background: #374151;
+}
+
+:deep(.dark .prose th), :deep(.dark .prose td) {
+  border-color: #4b5563;
 }
 </style>

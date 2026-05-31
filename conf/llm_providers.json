@@ -6,7 +6,27 @@
     "description": "阿里云通义千问系列模型，中文能力强",
     "test_model": "qwen-turbo",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "qwen-max", "type": "chat"},
+      {"id": "qwen-max-latest", "type": "chat"},
+      {"id": "qwen-plus", "type": "chat"},
+      {"id": "qwen-plus-latest", "type": "chat"},
+      {"id": "qwen-turbo", "type": "chat"},
+      {"id": "qwen-turbo-latest", "type": "chat"},
+      {"id": "qwen-long", "type": "chat"},
+      {"id": "qwen-coder-plus", "type": "chat"},
+      {"id": "qwen-coder-turbo", "type": "chat"},
+      {"id": "qwen-vl-max", "type": "vl"},
+      {"id": "qwen-vl-max-latest", "type": "vl"},
+      {"id": "qwen-vl-plus", "type": "vl"},
+      {"id": "qwen-vl-plus-latest", "type": "vl"},
+      {"id": "qwen-audio-turbo", "type": "audio"},
+      {"id": "qwen2-audio-instruct", "type": "audio"},
+      {"id": "text-embedding-v3", "type": "embedding"},
+      {"id": "text-embedding-v2", "type": "embedding"},
+      {"id": "text-embedding-v1", "type": "embedding"},
+      {"id": "gte-rerank", "type": "rerank"}
+    ]
   },
   "deepseek": {
     "name": "DeepSeek",
@@ -15,7 +35,10 @@
     "description": "DeepSeek 系列模型，推理能力强",
     "test_model": "deepseek-chat",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "deepseek-chat", "type": "chat"},
+      {"id": "deepseek-reasoner", "type": "chat"}
+    ]
   },
   "openai": {
     "name": "OpenAI",
@@ -24,7 +47,23 @@
     "description": "GPT 系列模型，全球领先",
     "test_model": "gpt-4o-mini",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "gpt-4o", "type": "chat"},
+      {"id": "gpt-4o-mini", "type": "chat"},
+      {"id": "gpt-4-turbo", "type": "chat"},
+      {"id": "gpt-4", "type": "chat"},
+      {"id": "gpt-3.5-turbo", "type": "chat"},
+      {"id": "o1", "type": "chat"},
+      {"id": "o1-mini", "type": "chat"},
+      {"id": "o3-mini", "type": "chat"},
+      {"id": "text-embedding-3-large", "type": "embedding"},
+      {"id": "text-embedding-3-small", "type": "embedding"},
+      {"id": "text-embedding-ada-002", "type": "embedding"},
+      {"id": "tts-1", "type": "audio"},
+      {"id": "tts-1-hd", "type": "audio"},
+      {"id": "whisper-1", "type": "audio"},
+      {"id": "dall-e-3", "type": "image"}
+    ]
   },
   "siliconflow": {
     "name": "SiliconFlow",
@@ -33,7 +72,22 @@
     "description": "硅基流动，国内模型聚合平台",
     "test_model": "Qwen/Qwen2.5-7B-Instruct",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "Qwen/Qwen2.5-72B-Instruct", "type": "chat"},
+      {"id": "Qwen/Qwen2.5-32B-Instruct", "type": "chat"},
+      {"id": "Qwen/Qwen2.5-7B-Instruct", "type": "chat"},
+      {"id": "Qwen/Qwen2.5-14B-Instruct", "type": "chat"},
+      {"id": "Qwen/Qwen2.5-Coder-32B-Instruct", "type": "coder"},
+      {"id": "Qwen/Qwen2.5-Coder-7B-Instruct", "type": "coder"},
+      {"id": "deepseek-ai/DeepSeek-V3", "type": "chat"},
+      {"id": "deepseek-ai/DeepSeek-R1", "type": "chat"},
+      {"id": "meta-llama/Llama-3.3-70B-Instruct", "type": "chat"},
+      {"id": "meta-llama/Llama-3.1-8B-Instruct", "type": "chat"},
+      {"id": "google/gemma-2-27b-it", "type": "chat"},
+      {"id": "BAAI/bge-large-zh-v1.5", "type": "embedding"},
+      {"id": "BAAI/bge-m3", "type": "embedding"},
+      {"id": "netease-youdao/bce-reranker-base_v1", "type": "rerank"}
+    ]
   },
   "zhipu": {
     "name": "智谱AI",
@@ -42,7 +96,22 @@
     "description": "智谱 GLM 系列模型",
     "test_model": "glm-4-flash",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "glm-4", "type": "chat"},
+      {"id": "glm-4-plus", "type": "chat"},
+      {"id": "glm-4-flash", "type": "chat"},
+      {"id": "glm-4-flashx", "type": "chat"},
+      {"id": "glm-4-long", "type": "chat"},
+      {"id": "glm-4-air", "type": "chat"},
+      {"id": "glm-4-airx", "type": "chat"},
+      {"id": "glm-4v-plus", "type": "vl"},
+      {"id": "glm-4v", "type": "vl"},
+      {"id": "glm-4v-flash", "type": "vl"},
+      {"id": "cogview-3", "type": "image"},
+      {"id": "cogview-3-plus", "type": "image"},
+      {"id": "embedding-3", "type": "embedding"},
+      {"id": "embedding-2", "type": "embedding"}
+    ]
   },
   "moonshot": {
     "name": "Moonshot (Kimi)",
@@ -51,7 +120,12 @@
     "description": "月之暗面 Kimi 系列，长文本能力强",
     "test_model": "moonshot-v1-8k",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "moonshot-v1-8k", "type": "chat"},
+      {"id": "moonshot-v1-32k", "type": "chat"},
+      {"id": "moonshot-v1-128k", "type": "chat"},
+      {"id": "moonshot-v1-auto", "type": "chat"}
+    ]
   },
   "nvidia": {
     "name": "NVIDIA NIM",
@@ -60,7 +134,18 @@
     "description": "NVIDIA NIM 平台，提供多种开源模型",
     "test_model": "nvidia/llama-3.1-nemotron-70b-instruct",
     "dynamic": true,
-    "models": []
+    "models": [
+      {"id": "nvidia/llama-3.1-nemotron-70b-instruct", "type": "chat"},
+      {"id": "nvidia/nemotron-4-340b-instruct", "type": "chat"},
+      {"id": "meta/llama-3.1-8b-instruct", "type": "chat"},
+      {"id": "meta/llama-3.1-70b-instruct", "type": "chat"},
+      {"id": "meta/llama-3.1-405b-instruct", "type": "chat"},
+      {"id": "mistralai/mixtral-8x22b-instruct-v0.1", "type": "chat"},
+      {"id": "google/gemma-2b", "type": "chat"},
+      {"id": "google/gemma-7b", "type": "chat"},
+      {"id": "nvidia/embed-qa-4", "type": "embedding"},
+      {"id": "nvidia/nv-rerankqa-mistral-4b-v3", "type": "rerank"}
+    ]
   },
   "ollama": {
     "name": "Ollama (本地)",

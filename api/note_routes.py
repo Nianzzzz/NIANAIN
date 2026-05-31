@@ -19,6 +19,10 @@ class NoteCreate(BaseModel):
     session_id: int | None = None
 
 
+class ImportNoteToKbRequest(BaseModel):
+    kb_id: int | None = None
+
+
 class NoteUpdate(BaseModel):
     title: str | None = None
     content: str | None = None
@@ -127,9 +131,14 @@ async def update_note(note_id: int, data: NoteCreate, current_user: User = Depen
 
 
 @router.post("/notes/{note_id}/to-kb")
-async def import_note_to_kb(note_id: int, current_user: User = Depends(get_current_user)):
-    """一键导入笔记到知识库"""
+async def import_note_to_kb(
+    note_id: int,
+    request: ImportNoteToKbRequest = None,
+    current_user: User = Depends(get_current_user)
+):
+    """导入笔记到知识库"""
     from database.mysql_client import get_mysql_client
+    from database.models import KnowledgeBase
     client = get_mysql_client()
     session = client.get_session()
     try:
@@ -147,7 +156,7 @@ async def import_note_to_kb(note_id: int, current_user: User = Depends(get_curre
                 from core.config import settings
                 milvus = get_milvus_client()
                 deleted = milvus.delete_by_doc_id(settings.milvus_collection, note.kb_doc_id)
-                print(f"[Notes] 清理旧向量 {deleted} 条 (doc_id={note.kb_doc_id})")
+                print(f"[Notes] 清理旧向量 {deleted} 条（doc_id={note.kb_doc_id}）")
             except Exception as e:
                 print(f"[Notes] 清理旧向量失败: {e}")
 
@@ -157,12 +166,34 @@ async def import_note_to_kb(note_id: int, current_user: User = Depends(get_curre
             tmp_path = f.name
 
         try:
+            # 获取指定的知识库，或获取/创建当前用户的默认知识库
+            if request and request.kb_id:
+                kb = session.query(KnowledgeBase).filter(
+                    KnowledgeBase.id == request.kb_id,
+                    KnowledgeBase.created_by == current_user.id
+                ).first()
+                if not kb:
+                    raise HTTPException(404, "指定的知识库不存在")
+            else:
+                kb = session.query(KnowledgeBase).filter(
+                    KnowledgeBase.created_by == current_user.id
+                ).first()
+                if not kb:
+                    kb = KnowledgeBase(
+                        name=f"{current_user.username}的知识库",
+                        description="默认知识库",
+                        milvus_collection="nianain_docs",
+                        created_by=current_user.id
+                    )
+                    session.add(kb)
+                    session.flush()
+
             # 创建知识库文档记录
             from database.models import KnowledgeBaseDocument, DocStatus
             from api.kb_routes import _process_document
 
             doc = KnowledgeBaseDocument(
-                kb_id=1,
+                kb_id=kb.id,
                 title=note.title,
                 doc_type="md",
                 file_path=tmp_path,
@@ -186,7 +217,8 @@ async def import_note_to_kb(note_id: int, current_user: User = Depends(get_curre
                 "message": "导入成功",
                 "doc_id": doc.id,
                 "title": note.title,
-                "chunk_count": doc.chunk_count
+                "chunk_count": doc.chunk_count,
+                "kb_name": kb.name
             }
         finally:
             # 清理临时文件

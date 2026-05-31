@@ -61,58 +61,23 @@
       </div>
     </div>
 
-    <!-- 底部：用户信息 -->
+    <!-- 底部：用户区域 -->
     <div class="p-3 border-t border-zinc-200 dark:border-zinc-800">
       <button
         @click="showUserMenu = !showUserMenu"
-        class="w-full flex items-center gap-3 p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-        :class="{ 'bg-zinc-100 dark:bg-zinc-800': showUserMenu }"
+        class="w-full flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+        :class="{ 'bg-zinc-100 dark:bg-zinc-900': showUserMenu }"
       >
-        <div
-          class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-semibold text-white flex-shrink-0 shadow-sm"
-          :style="{ background: avatarColor }"
-        >
-          {{ user?.nickname?.charAt(0) || user?.username?.charAt(0) || '?' }}
-        </div>
-        <div class="min-w-0 flex-1 text-left" v-if="!collapsed">
-          <p class="text-sm font-semibold text-zinc-700 dark:text-zinc-200 truncate">{{ displayName }}</p>
-          <p class="text-xs text-zinc-400 dark:text-zinc-500">@{{ user?.username || 'user' }}</p>
-        </div>
-        <ChevronRight v-if="!collapsed" class="w-4 h-4 text-zinc-400 transition-transform" :class="{ 'rotate-90': showUserMenu }" />
+        <UserRound class="w-4 h-4 text-zinc-500 dark:text-zinc-400 flex-shrink-0" />
+        <span v-if="!collapsed" class="text-sm text-zinc-600 dark:text-zinc-300 truncate flex-1 text-left">{{ displayName }}</span>
+        <ChevronRight v-if="!collapsed" class="w-3.5 h-3.5 text-zinc-400 transition-transform flex-shrink-0" :class="{ 'rotate-90': showUserMenu }" />
       </button>
 
-      <!-- 用户菜单展开内容 -->
-      <div v-if="showUserMenu && !collapsed" class="mt-2 pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-        <!-- 账户详情 -->
-        <div class="px-1">
-          <div class="flex items-center gap-3 mb-3">
-            <div
-              class="w-12 h-12 rounded-full flex items-center justify-center text-lg font-bold text-white flex-shrink-0 shadow-md"
-              :style="{ background: avatarColor }"
-            >
-              {{ user?.nickname?.charAt(0) || user?.username?.charAt(0) || '?' }}
-            </div>
-            <div class="min-w-0">
-              <p class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ displayName }}</p>
-              <p class="text-xs text-zinc-400 dark:text-zinc-500">@{{ user?.username || 'unknown' }}</p>
-              <span class="inline-block mt-1 px-2 py-0.5 text-[10px] font-medium rounded-full" :class="roleBadgeClass">{{ user?.role || 'student' }}</span>
-            </div>
-          </div>
-          <div class="text-xs text-zinc-400 dark:text-zinc-600 space-y-1.5">
-            <div class="flex justify-between">
-              <span>账户 ID</span>
-              <span class="text-zinc-600 dark:text-zinc-400 font-mono">{{ user?.id || '-' }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span>邮箱</span>
-              <span class="text-zinc-600 dark:text-zinc-400 truncate max-w-[140px]">{{ user?.email || '-' }}</span>
-            </div>
-          </div>
-        </div>
-
+      <!-- 展开菜单 -->
+      <div v-if="showUserMenu && !collapsed" class="mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
         <!-- 头像颜色 -->
         <div class="px-1">
-          <p class="text-xs font-medium text-zinc-400 dark:text-zinc-500 mb-2">头像颜色</p>
+          <p class="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mb-2">头像颜色</p>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button
               v-for="c in avatarColors"
@@ -125,9 +90,9 @@
           </div>
         </div>
 
-        <!-- 昵称修改 -->
+        <!-- 显示名称 -->
         <div class="px-1">
-          <p class="text-xs font-medium text-zinc-400 dark:text-zinc-500 mb-1.5">显示名称</p>
+          <p class="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mb-1.5">显示名称</p>
           <input
             v-model="editingNickname"
             type="text"
@@ -146,7 +111,7 @@
             class="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg transition-all"
             :class="logoutConfirm
               ? 'bg-red-600 text-white hover:bg-red-500'
-              : 'text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10'"
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10'"
           >
             <LogOut class="w-4 h-4" />
             {{ logoutConfirm ? '确认退出？' : '退出登录' }}
@@ -169,7 +134,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { Bot, Plus, MessageSquare, Trash2, ChevronLeft, ChevronRight, LogOut } from 'lucide-vue-next'
+import { Bot, Plus, MessageSquare, Trash2, ChevronLeft, ChevronRight, LogOut, UserRound } from 'lucide-vue-next'
 
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
@@ -215,17 +180,6 @@ function saveNickname() {
   }
   editingNickname.value = name || displayName.value
 }
-
-// role badge
-const roleBadgeClass = computed(() => {
-  const role = props.user?.role || 'student'
-  const map = {
-    admin: 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400',
-    teacher: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400',
-    student: 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-400',
-  }
-  return map[role] || map.student
-})
 
 function confirmLogout() {
   if (logoutConfirm.value) {

@@ -63,33 +63,59 @@ class NaiveChunker(BaseChunker):
     """
     通用切块器（父子块策略）
     子块用于向量检索，父块作为 LLM 上下文
+    参考 RAGFlow 设计：语义优先、段落/句子边界智能拆分
     """
     strategy = "naive"
     name = "通用切块"
-    description = "适用于大多数文档。按段落和句子边界切分，保持语义完整性。"
+    description = "适用于大多数文档。按段落和句子边界切分，保持语义完整性（RAGFlow风格）。"
 
     def chunk_text(self, text: str, metadata: Dict[str, Any] = None, **kwargs) -> List[Dict[str, Any]]:
         if not text or not text.strip():
             return []
 
+        # 1. 清理和预处理文本
+        text = self._preprocess_text(text)
+
+        # 2. 生成父块（较大的语义单元）
         parent_chunks = self._split_into_parent_chunks(text)
         all_chunks = []
         parent_id = 0
 
         for parent_text in parent_chunks:
+            # 3. 生成子块（用于向量化的小片段）
             child_chunks = self._split_into_child_chunks(parent_text)
-            for chunk_text in child_chunks:
+            for child_idx, chunk_text in enumerate(child_chunks):
+                # 增强元数据
+                enhanced_metadata = metadata.copy() if metadata else {}
+                enhanced_metadata["parent_idx"] = parent_id
+                enhanced_metadata["child_idx"] = child_idx
+                enhanced_metadata["total_children"] = len(child_chunks)
+                enhanced_metadata["chunk_strategy"] = "naive_parent_child"
+
                 all_chunks.append({
                     "parent_id": parent_id,
                     "parent_text": parent_text,
                     "chunk_text": chunk_text,
-                    "metadata": metadata or {},
+                    "metadata": enhanced_metadata,
                 })
             parent_id += 1
 
         return all_chunks
 
+    def _preprocess_text(self, text: str) -> str:
+        """预处理文本，去除多余空行"""
+        import re
+        # 统一换行符
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        # 去除连续空行（超过2个）
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()
+
     def _split_into_parent_chunks(self, text: str) -> List[str]:
+        """
+        生成父块：优先按段落（语义单元），过大则按句子切分
+        参考 RAGFlow 的语义优先策略
+        """
         paragraphs = re.split(r'\n{2,}', text)
         chunks = []
         current = ""
@@ -98,14 +124,19 @@ class NaiveChunker(BaseChunker):
             para = para.strip()
             if not para:
                 continue
-            if len(current) + len(para) <= self.parent_chunk_size:
+            
+            # 检查是否是 Markdown 标题（优先保留标题与内容在一起）
+            is_markdown_heading = bool(re.match(r'^#{1,6}\s+', para))
+            
+            if len(current) + len(para) + (2 if current else 0) <= self.parent_chunk_size:
                 current += ("\n\n" if current else "") + para
             else:
                 if current:
                     chunks.append(current)
+                # 如果单个段落超过父块大小，按句子切分
                 if len(para) > self.parent_chunk_size:
-                    sub = self._split_long_paragraph(para)
-                    chunks.extend(sub)
+                    sub_chunks = self._split_long_paragraph(para)
+                    chunks.extend(sub_chunks)
                     current = ""
                 else:
                     current = para
@@ -115,6 +146,7 @@ class NaiveChunker(BaseChunker):
         return chunks if chunks else [text]
 
     def _split_long_paragraph(self, text: str) -> List[str]:
+        """智能切分超长段落：按句子边界，保持语义完整性"""
         sentence_ends = list(re.finditer(r'[。！？.!?\n](?=\s*[^\s])', text))
         if not sentence_ends:
             return self._char_split(text, self.parent_chunk_size)
@@ -128,7 +160,13 @@ class NaiveChunker(BaseChunker):
             else:
                 if current:
                     chunks.append(current)
-                current = sentence
+                # 如果单句超过块大小，进一步处理
+                if len(sentence) > self.parent_chunk_size:
+                    sub_sub = self._char_split(sentence, self.parent_chunk_size)
+                    chunks.extend(sub_sub)
+                    current = ""
+                else:
+                    current = sentence
             if i == len(sentence_ends) - 1:
                 remaining = text[end.end():]
                 if remaining.strip():
@@ -139,36 +177,68 @@ class NaiveChunker(BaseChunker):
                             chunks.append(current)
                         current = remaining
 
-        if not chunks and current:
+        if current:
             chunks.append(current)
         return chunks
 
     def _split_into_child_chunks(self, parent_text: str) -> List[str]:
+        """
+        生成子块：用于向量化，支持重叠（Overlap），避免语义割裂
+        参考 RAGFlow 的滑动窗口+重叠策略
+        """
         sentences = self._split_sentences(parent_text)
         chunks = []
         current = ""
 
-        for sentence in sentences:
+        for i, sentence in enumerate(sentences):
             if len(sentence) > self.chunk_size:
                 if current:
                     chunks.append(current)
-                    current = ""
+                    # 从 current 末尾取 overlap 作为下一个 chunk 的开始（保留上下文）
+                    overlap_text = current[-min(self.chunk_overlap, len(current)):] if self.chunk_overlap > 0 else ""
+                    current = overlap_text
+                # 单句过长，按字符切分
                 sub = self._char_split(sentence, self.chunk_size)
                 chunks.extend(sub)
                 continue
 
-            if len(current) + len(sentence) + 1 <= self.chunk_size:
+            if len(current) + len(sentence) + (1 if current else 0) <= self.chunk_size:
                 current += (" " if current else "") + sentence
             else:
                 if current:
                     chunks.append(current)
-                current = sentence
+                    # 滑动窗口：保留重叠文本
+                    overlap_text = current[-min(self.chunk_overlap, len(current)):] if self.chunk_overlap > 0 else ""
+                    current = overlap_text
+                # 添加当前句子
+                if len(current) + len(sentence) + (1 if current else 0) <= self.chunk_size:
+                    current += (" " if current else "") + sentence
+                else:
+                    # 即使加了 overlap 还是太长，直接作为新块
+                    current = sentence
 
         if current:
             chunks.append(current)
         if not chunks and parent_text.strip():
             chunks.append(parent_text[:self.chunk_size])
-        return chunks
+        
+        # 过滤掉完全重复或过小的块
+        return self._filter_chunks(chunks)
+
+    def _filter_chunks(self, chunks: List[str], min_size: int = 50) -> List[str]:
+        """过滤掉过小或重复的块"""
+        seen = set()
+        filtered = []
+        for chunk in chunks:
+            chunk = chunk.strip()
+            if len(chunk) < min_size:
+                continue
+            # 去重（只保留前100字符作为hash key）
+            key = chunk[:100]
+            if key not in seen:
+                seen.add(key)
+                filtered.append(chunk)
+        return filtered
 
 
 class MarkdownChunker(BaseChunker):

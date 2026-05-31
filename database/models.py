@@ -208,6 +208,7 @@ class KnowledgeBaseDocument(Base):
     status = Column(Enum(DocStatus), default=DocStatus.PENDING, comment="处理状态")
     chunk_strategy = Column(String(32), default="naive", comment="切块策略: naive, markdown, qa, paper, table")
     chunk_count = Column(Integer, default=0, comment="分块数量")
+    embedding_model = Column(String(128), comment="切块时使用的 embedding 模型")
     doc_metadata = Column("metadata", JSON, comment="元数据")
     processed_at = Column(DateTime, comment="处理完成时间")
     error_message = Column(Text, comment="错误信息")

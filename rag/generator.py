@@ -121,7 +121,20 @@ class AnswerGenerator:
         return f"基于以下参考文档，回答用户的问题。\n\n【参考文档】\n{context}\n\n【用户问题】\n{query}\n\n【回答要求】\n1. 只基于提供的参考文档回答，不要编造信息\n2. 如果文档中没有相关信息，请明确说明\n3. 回答要准确、简洁、专业\n4. 如果需要，可以引用文档中的原文\n\n请给出回答："
 
     def _get_default_system_prompt(self) -> str:
-        return "你是一个专业的 AI 大模型技术知识助手，专门帮助用户学习 AI 和大模型相关知识。你的特点是：1. 专业准确：回答要基于事实，准确无误 2. 通俗易懂：用通俗的语言解释复杂概念 3. 结构清晰：回答要有层次，使用markdown格式化 4. 举例说明：适当举例帮助理解"
+        from datetime import datetime
+        today = datetime.now().strftime("%Y年%m月%d日")
+        return f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。
+今天是 {today}。
+
+【极其重要的要求】
+- 只有当用户说问候语（如“你好”、“hello”、“hi”、“哈喽”、“嗨”等）的时候，你才可以在开头说“你好！我是 NIANAIN。”
+- 对于用户的任何其他问题或请求，直接回答即可，不要在开头说问候语！
+
+你的特点是：
+1. 专业准确：回答基于事实，准确无误
+2. 通俗易懂：用通俗语言解释复杂概念
+3. 结构清晰：回答有层次，使用 markdown 格式化
+4. 举例说明：适当举例帮助理解"""
 
     def _extract_answer_from_context(self, prompt: str, error_msg: str = "") -> str:
         import re

@@ -202,10 +202,11 @@ def remove_user_provider_config(user_id: int, provider_id: str):
 def _categorize_model(model_id: str) -> str:
     """根据模型 ID 推断类型: chat / embedding / vl / rerank / audio / image / coder"""
     mid = model_id.lower()
-    if any(k in mid for k in ("embed", "bge", "e5", "cohere", "text-embedding", "embedding")):
-        return "embedding"
+    # rerank 检查必须在 bge 之前（因为 bge-reranker 包含 bge）
     if any(k in mid for k in ("rerank", "cross-encoder", "reranker")):
         return "rerank"
+    if any(k in mid for k in ("embed", "bge", "e5", "cohere", "text-embedding", "embedding")):
+        return "embedding"
     if any(k in mid for k in ("-vl", "vision", "visual", "multimodal", "omni", "-vllm")):
         return "vl"
     if any(k in mid for k in ("whisper", "tts", "audio", "speech")):
@@ -435,38 +436,51 @@ class LLMFactory:
     def _resolve_provider(self, model_name: str) -> str:
         """根据模型名称解析所属厂商（优先用户配置 > 目录 > Ollama）"""
         mn = model_name.lower().strip()
+        print(f"[_resolve_provider] 开始解析模型: {model_name} (小写: {mn})")
 
         # 1. 检查用户配置的厂商（包括 nvidia）
+        print(f"[_resolve_provider] 检查用户配置的厂商，当前配置: {list(_user_provider_configs.keys())}")
         with _config_lock:
             for pid, cfg in _user_provider_configs.items():
                 if pid == "ollama":
                     continue
                 models = cfg.get("models", [])
+                print(f"[_resolve_provider] 厂商 {pid} 的模型: {models}")
                 if mn in [m.lower() for m in models]:
+                    print(f"[_resolve_provider] 在用户配置的厂商 {pid} 中找到模型 {model_name}")
                     return pid
 
         # 2. 检查目录中的厂商
+        print(f"[_resolve_provider] 检查目录中的厂商")
         for pid, catalog in PROVIDER_CATALOG.items():
             if pid in ("ollama", "custom"):
                 continue
             catalog_models = _get_catalog_models(pid)
+            print(f"[_resolve_provider] 厂商 {pid} 的目录模型: {catalog_models}")
             if mn in [m.lower() for m in catalog_models]:
+                print(f"[_resolve_provider] 在目录厂商 {pid} 中找到模型 {model_name}")
                 return pid
 
         # 3. Ollama 本地模型
+        print(f"[_resolve_provider] 检查 Ollama 模型，Ollama 模型: {LLMFactory._ollama_models}")
         if mn in LLMFactory._ollama_models or mn == settings.ollama_model.lower():
+            print(f"[_resolve_provider] 找到 Ollama 模型 {model_name}")
             return "ollama"
 
         # 4. 兜底：检查 base_url 前缀推断
+        print(f"[_resolve_provider] 检查 base_url 前缀推断")
         with _config_lock:
             for pid, cfg in _user_provider_configs.items():
                 if pid == "ollama":
                     continue
                 base_url = cfg.get("base_url", "")
+                print(f"[_resolve_provider] 厂商 {pid} 的 base_url: {base_url}")
                 if "nvidia" in base_url or "integrate.api.nvidia" in base_url:
+                    print(f"[_resolve_provider] 通过 base_url 推断为厂商 {pid}")
                     return pid
 
         # 5. 最终兜底
+        print(f"[_resolve_provider] 无法解析模型 {model_name}，兜底返回 ollama")
         return "ollama"
 
     @staticmethod
@@ -502,8 +516,13 @@ class LLMFactory:
             if rate_error:
                 return LLMResponse(content=rate_error, model=model_name, latency_ms=(time.time() - start_time) * 1000)
 
-        context = self._build_context(context_docs)
-        prompt = self._build_prompt(query, context)
+        # 如果有参考文档，才构建包含文档的 prompt
+        if context_docs:
+            context = self._build_context(context_docs)
+            prompt = self._build_prompt(query, context)
+        else:
+            # 没有参考文档，直接使用用户的原始 query
+            prompt = query
         provider = self._resolve_provider(model_name)
 
         if provider == "nvidia":
@@ -539,6 +558,7 @@ class LLMFactory:
                 client.chat.completions.create(
                     model=model_name, messages=messages,
                     temperature=kwargs.get("temperature", 0.7),
+                    top_p=kwargs.get("top_p", 0.9),
                     max_tokens=kwargs.get("max_tokens", 8192),
                 ),
                 timeout=110.0
@@ -672,15 +692,20 @@ class LLMFactory:
                     yield {"type": "token", "content": char}
                 return
 
-        context = self._build_context(context_docs)
-        prompt = self._build_prompt(query, context)
-
         messages = [{"role": "system", "content": system_prompt or self._get_default_system_prompt()}]
         if history:
             for msg in history[-20:]:
                 if msg.get("role") in ("user", "assistant") and msg.get("content"):
                     messages.append({"role": msg["role"], "content": msg["content"]})
-        messages.append({"role": "user", "content": prompt})
+        
+        # 如果有参考文档，才构建包含文档的 prompt
+        if context_docs:
+            context = self._build_context(context_docs)
+            prompt = self._build_prompt(query, context)
+            messages.append({"role": "user", "content": prompt})
+        else:
+            # 没有参考文档，直接使用用户的原始 query
+            messages.append({"role": "user", "content": query})
 
         provider = self._resolve_provider(model_name)
 
@@ -718,6 +743,7 @@ class LLMFactory:
                 stream = await client.chat.completions.create(
                     model=model_name, messages=messages,
                     temperature=kwargs.get("temperature", 0.7),
+                    top_p=kwargs.get("top_p", 0.9),
                     max_tokens=kwargs.get("max_tokens", 8192),
                     stream=True,
                 )
@@ -832,13 +858,31 @@ class LLMFactory:
 
 请给出回答："""
         else:
-            return query
+            return f"""请回答用户的问题。
+
+【用户问题】
+{query}
+
+【极其重要的强制要求】
+- 没有找到任何相关的参考文档！
+- 你必须严格按照以下格式回答：
+参考文档中未找到相关信息。
+
+- 请直接输出这句话，不需要任何其他内容！
+- 绝对不要基于你的知识进行补充回答！
+- 绝对不要生成任何额外的内容！
+
+请给出回答："""
 
     def _get_default_system_prompt(self) -> str:
         from datetime import datetime
         today = datetime.now().strftime("%Y年%m月%d日")
         return f"""你是 NIANAIN，一个专注于 AI 大模型技术学习与面试准备的 RAG 知识库助手。
 今天是 {today}。
+
+【极其重要的要求】
+- 只有当用户说问候语（如“你好”、“hello”、“hi”、“哈喽”、“嗨”等）的时候，你才可以在开头说“你好！我是 NIANAIN。”
+- 对于用户的任何其他问题或请求，直接回答即可，不要在开头说问候语！
 
 你的特点是：
 1. 专业准确：回答基于事实，准确无误
@@ -850,10 +894,13 @@ class LLMFactory:
 
     async def embed(self, texts: List[str], model_name: str, batch_size: int = 64) -> List[List[float]]:
         """调用远程 embedding API（OpenAI 兼容 /v1/embeddings）"""
+        print(f"[embed] 开始调用 embedding 模型: {model_name}")
         provider_id = self._resolve_provider(model_name)
+        print(f"[embed] 解析到的厂商: {provider_id}")
 
         # 获取 api_key 和 base_url
         api_key = resolve_api_key(provider_id)
+        print(f"[embed] 厂商 {provider_id} 的 API Key: {'已配置' if api_key else '未配置'}")
         if not api_key:
             raise ValueError(f"厂商 {provider_id} 未配置 API Key")
 
@@ -864,6 +911,7 @@ class LLMFactory:
         if not base_url:
             catalog = PROVIDER_CATALOG.get(provider_id, {})
             base_url = catalog.get("base_url", "")
+        print(f"[embed] 厂商 {provider_id} 的 base_url: {base_url}")
         if not base_url:
             raise ValueError(f"厂商 {provider_id} 无 base_url 配置")
 
@@ -880,6 +928,7 @@ class LLMFactory:
         all_embeddings = []
         for i in range(0, len(texts), effective_batch):
             batch = texts[i:i + effective_batch]
+            print(f"[embed] 正在处理 batch {i//effective_batch + 1}/{(len(texts)+effective_batch-1)//effective_batch}")
             try:
                 response = await client.embeddings.create(
                     model=model_name,
@@ -889,9 +938,13 @@ class LLMFactory:
                     all_embeddings.append(item.embedding)
             except Exception as e:
                 logger.error(f"[Embedding] API 调用失败: {e}")
+                print(f"[embed] API 调用异常: {e}")
+                import traceback
+                traceback.print_exc()
                 raise ValueError(f"Embedding 模型 {model_name} 调用失败: {str(e)[:200]}。请在设置中切换到可用的 Embedding 模型（如 text-embedding-v3）。")
             await asyncio.sleep(0)
 
+        print(f"[embed] 成功获取 {len(all_embeddings)} 个 embedding 向量")
         return all_embeddings
 
     def embed_sync(self, texts: List[str], model_name: str, batch_size: int = 64) -> List[List[float]]:
@@ -990,39 +1043,56 @@ def get_llm_factory() -> LLMFactory:
 def get_available_models(model_type: Optional[str] = None) -> Dict[str, List[str]]:
     """
     获取所有可用模型列表（仅用户已配置的厂商 + Ollama）
-    所有厂商统一使用 API 发现的模型列表，不再区分动态/静态
+    合并数据库发现的模型 + catalog 静态模型，去重后返回
     Args:
         model_type: 可选过滤类型 (chat/embedding/vl/rerank/audio/image)，None 返回全部
     返回格式: {"厂商名": ["model1", "model2", ...]}
     """
     models = {}
 
-    # 1. 用户配置的厂商 — 统一使用 discovered models
+    # 1. 用户配置的厂商 — 合并数据库发现 + catalog 静态模型
     with _config_lock:
+        print(f"[DEBUG] get_available_models(type={model_type}) - 用户配置了 {len(_user_provider_configs)} 个厂商: {list(_user_provider_configs.keys())}")
         for pid, cfg in _user_provider_configs.items():
             if pid == "ollama":
                 continue
             catalog = PROVIDER_CATALOG.get(pid, {})
             name = catalog.get("name", pid)
 
-            # 优先使用 API 发现的模型列表
+            # 收集所有模型 ID（去重）
+            all_model_ids = set()
+
+            # 1) 数据库中发现的模型
             cfg_models = cfg.get("models", [])
-            if cfg_models and model_type:
-                cfg_models = [m for m in cfg_models if _categorize_model(m) == model_type]
-
-            # 如果没有 discovered models，回退到 catalog 静态列表
-            if not cfg_models:
-                cfg_models = _get_catalog_models(pid, model_type)
-
-            # 去重
+            print(f"[DEBUG]   {pid}({name}): cfg_models = {type(cfg_models)}, len = {len(cfg_models)}")
             if cfg_models:
-                seen = set()
-                unique = []
-                for m in cfg_models:
-                    if m not in seen:
-                        seen.add(m)
-                        unique.append(m)
-                models[name] = unique
+                if isinstance(cfg_models[0], str):
+                    # 字符串列表，按 model_type 过滤
+                    if model_type:
+                        cfg_models = [m for m in cfg_models if _categorize_model(m) == model_type]
+                    all_model_ids.update(cfg_models)
+                elif isinstance(cfg_models[0], dict):
+                    # 带类型标签的字典
+                    if model_type:
+                        cfg_models = [m["id"] for m in cfg_models if m.get("type") == model_type]
+                    else:
+                        cfg_models = [m["id"] for m in cfg_models]
+                    all_model_ids.update(cfg_models)
+
+            # 2) catalog 静态模型（补充 API 未发现的模型）
+            catalog_models = _get_catalog_models(pid, model_type)
+            print(f"[DEBUG]   {pid}({name}): catalog_models = {type(catalog_models)}, len = {len(catalog_models)}")
+            all_model_ids.update(catalog_models)
+
+            # 3) 已知额外模型（embedding、rerank 等）
+            if not model_type:
+                known_extra = _get_known_extra_models(pid, cfg.get("base_url", ""))
+                all_model_ids.update(m["id"] for m in known_extra)
+
+            # 转为列表
+            if all_model_ids:
+                models[name] = sorted(all_model_ids)
+                print(f"[DEBUG]   {pid}({name}): 最终模型数 = {len(models[name])}, 前5个 = {list(models[name])[:5]}")
 
     # 2. Ollama 本地
     ollama_models = _discover_ollama_models()
@@ -1032,4 +1102,5 @@ def get_available_models(model_type: Optional[str] = None) -> Dict[str, List[str
         if ollama_models:
             models["Ollama (本地)"] = sorted(ollama_models)
 
+    print(f"[DEBUG] get_available_models(type={model_type}) - 返回结果: {len(models)} 个厂商, 前1个厂商的前3个模型 = {list(models.values())[:1][:3] if models else []}")
     return models

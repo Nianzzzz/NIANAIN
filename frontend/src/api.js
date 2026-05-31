@@ -365,6 +365,15 @@ export async function getSettings() {
   return handleResponse(response)
 }
 
+export async function updateSettings(settings) {
+  const response = await fetch(`${API_BASE_URL}/settings`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(settings)
+  })
+  return handleResponse(response)
+}
+
 export async function resetSettings() {
   const response = await fetch(`${API_BASE_URL}/settings/reset`, {
     method: 'POST',
@@ -410,10 +419,11 @@ export async function updateNote(noteId, data) {
   return handleResponse(response)
 }
 
-export async function importNoteToKb(noteId) {
+export async function importNoteToKb(noteId, kbId) {
   const response = await fetch(`${API_BASE_URL}/notes/${noteId}/to-kb`, {
     method: 'POST',
-    headers: getHeaders()
+    headers: getHeaders(),
+    body: JSON.stringify({ kb_id: kbId })
   })
   return handleResponse(response)
 }
@@ -561,4 +571,27 @@ export function getUserIdFromToken() {
   } catch {
     return null
   }
+}
+
+// ============================================================
+//  知识库配置 API
+// ============================================================
+
+export async function getKbConfig() {
+  const response = await fetch(`${API_BASE_URL}/kb/config`, { headers: getHeaders() })
+  return handleResponse(response)
+}
+
+export async function listKnowledgeBases() {
+  const response = await fetch(`${API_BASE_URL}/kb/list`, { headers: getHeaders() })
+  return handleResponse(response)
+}
+
+export async function setKbConfig(data) {
+  const response = await fetch(`${API_BASE_URL}/kb/config`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data)
+  })
+  return handleResponse(response)
 }

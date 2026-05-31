@@ -92,7 +92,7 @@ const emit = defineEmits(['update:modelValue', 'send', 'stop', 'upload'])
 
 const textareaRef = ref(null)
 const isComposing = ref(false)
-const webSearchEnabled = ref(false)
+const webSearchEnabled = ref(localStorage.getItem('nianain_web_search') === 'true')
 const kbEnabled = ref(localStorage.getItem('nianain_kb_enabled') === 'true')
 const tavilyConfigured = ref(false)
 
@@ -116,6 +116,10 @@ onUnmounted(() => {
 
 watch(kbEnabled, (val) => {
   localStorage.setItem('nianain_kb_enabled', val)
+})
+
+watch(webSearchEnabled, (val) => {
+  localStorage.setItem('nianain_web_search', val)
 })
 
 const inputText = computed({

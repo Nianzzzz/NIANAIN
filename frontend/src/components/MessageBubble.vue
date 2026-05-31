@@ -222,7 +222,7 @@ md.use(texmath, {
 const renderedContent = ref('')
 let renderTimer = null
 
-// 将 [1] [2] 等引用转为带悬浮提示的元素
+// 将 [1] [2] 等引用转为带悬浮提示的元素（不跳转）
 function attachSourceRefs(html) {
   const sources = props.message.sources
   if (!sources || !sources.length) return html
@@ -230,10 +230,9 @@ function attachSourceRefs(html) {
     const idx = parseInt(num) - 1
     const src = sources[idx]
     if (!src) return match
-    const url = src.source || src.file_path || ''
     const title = src.file_name || src.title || '来源'
-    if (!url) return match
-    return `<a class="source-ref" href="${url}" target="_blank" rel="noopener noreferrer" title="${title}">[${num}]</a>`
+    const score = src.score ? ` (${(src.score * 100).toFixed(0)}%)` : ''
+    return `<span class="source-ref" title="${title}${score}">[${num}]</span>`
   })
 }
 
@@ -488,7 +487,7 @@ function formatModelName(model) {
   font-size: 0.7em;
   vertical-align: super;
   color: #7c3aed;
-  cursor: pointer;
+  cursor: help;
   font-weight: 600;
   padding: 0 1px;
   border-bottom: 1px dotted #7c3aed;

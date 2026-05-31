@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     # JWT 鉴权
     jwt_secret: str = Field(default="", description="JWT 密钥（必须在 .env 中设置）")
     jwt_algorithm: str = Field(default="HS256", description="JWT 算法")
-    jwt_expire_hours: int = Field(default=24, description="JWT 过期时间（小时）")
+    jwt_expire_hours: int = Field(default=720, description="JWT 过期时间（小时）")
 
     # ==================== LLM 配置 ====================
     anthropic_api_key: str = Field(default="", description="Anthropic API Key")

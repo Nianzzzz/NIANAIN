@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="visible" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" @click.self="$emit('close')">
+      <div v-if="visible" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
         <div class="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl w-full max-w-lg max-h-[85vh] overflow-hidden shadow-2xl shadow-black/20 dark:shadow-black/50">
           <!-- Header -->
           <div class="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800">
@@ -92,22 +92,78 @@
                 </div>
 
                 <!-- 学习建议 -->
-                <div class="flex items-center justify-between">
-                  <div>
-                    <p class="text-sm text-zinc-700 dark:text-zinc-300">学习建议</p>
-                    <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">回答完成后自动生成后续学习建议</p>
+                <div class="space-y-3">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="text-sm text-zinc-700 dark:text-zinc-300">学习建议</p>
+                      <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">回答完成后自动生成后续学习建议</p>
+                    </div>
+                    <button
+                      @click="suggestionsEnabled = !suggestionsEnabled"
+                      class="relative w-10 h-5 rounded-full transition-colors duration-200"
+                      :class="suggestionsEnabled ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'"
+                    >
+                      <span
+                        class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200"
+                        :class="{ 'translate-x-5': suggestionsEnabled }"
+                      ></span>
+                    </button>
                   </div>
-                  <button
-                    @click="suggestionsEnabled = !suggestionsEnabled"
-                    class="relative w-10 h-5 rounded-full transition-colors duration-200"
-                    :class="suggestionsEnabled ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'"
-                  >
-                    <span
-                      class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200"
-                      :class="{ 'translate-x-5': suggestionsEnabled }"
-                    ></span>
-                  </button>
+                  <!-- 学习建议模型选择 -->
+                  <div v-if="suggestionsEnabled">
+                    <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-2">选择用于生成学习建议的模型</p>
+                    <select
+                      v-model="suggestionModel"
+                      class="w-full px-3 py-2 text-sm bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300 focus:outline-none focus:ring-2 focus:ring-violet-500"
+                    >
+                      <option value="" disabled>请选择模型</option>
+                      <!-- 遍历聊天模型，只显示轻量模型 -->
+                      <template v-for="(models, provider) in modelsByType.chat" :key="provider">
+                        <option v-for="model in filterLightweightModels(models)" :key="model" :value="model">
+                          {{ provider }}: {{ formatModelName(model) }}
+                        </option>
+                      </template>
+                    </select>
+                    <p class="text-xs text-zinc-400 dark:text-zinc-500 mt-2">建议选择 qwen-turbo、deepseek-chat 等响应快的模型</p>
+                  </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- 默认模型（可折叠） -->
+            <div class="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800">
+              <button @click="showDefaultModel = !showDefaultModel" class="w-full flex items-center justify-between text-xs font-medium text-zinc-400 dark:text-zinc-500 uppercase tracking-wider hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">
+                <span>默认模型</span>
+                <ChevronRight class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-90': showDefaultModel }" />
+              </button>
+              <div v-if="showDefaultModel" class="mt-4 space-y-3">
+                <p class="text-xs text-zinc-400 dark:text-zinc-500">为各类任务选择默认使用的模型，可在对应界面随时切换。</p>
+
+                <div v-if="modelLoading" class="flex items-center gap-2 text-xs text-zinc-400 dark:text-zinc-500 py-2">
+                  <Loader2 class="w-3.5 h-3.5 animate-spin" />加载模型列表...
+                </div>
+
+                <div v-else-if="!hasAnyModels" class="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-600/5 border border-amber-200 dark:border-amber-600/10 rounded-lg p-3">
+                  暂无可用模型，请先在「模型厂商管理」中配置 API Key。
+                </div>
+
+                <template v-else>
+                  <div v-for="mType in modelTypesWithData" :key="mType" class="space-y-1.5">
+                    <div class="flex items-center gap-1.5">
+                      <span class="inline-block w-2 h-2 rounded-full" :class="typeColors[mType] || 'bg-zinc-400'"></span>
+                      <label class="text-xs font-medium text-zinc-600 dark:text-zinc-300">{{ typeLabels[mType] || mType }}</label>
+                    </div>
+                    <select
+                      v-model="modelSelections[mType]"
+                      class="w-full px-3 py-2 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                    >
+                      <option value="">不指定</option>
+                      <optgroup v-for="(models, provider) in modelsByType[mType]" :key="provider" :label="provider">
+                        <option v-for="m in models" :key="m" :value="m">{{ formatModelName(m) }}</option>
+                      </optgroup>
+                    </select>
+                  </div>
+                </template>
               </div>
             </div>
 
@@ -298,6 +354,10 @@
                       <input v-model.number="cfgModel.temperature" type="number" min="0" max="2" step="0.05" class="w-full px-3 py-2 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600" />
                     </div>
                     <div>
+                      <label class="text-xs text-zinc-500 dark:text-zinc-500 block mb-1">Top-P</label>
+                      <input v-model.number="cfgModel.top_p" type="number" min="0" max="1" step="0.05" class="w-full px-3 py-2 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600" />
+                    </div>
+                    <div>
                       <label class="text-xs text-zinc-500 dark:text-zinc-500 block mb-1">Max Tokens</label>
                       <input v-model.number="cfgModel.max_tokens" type="number" min="512" max="16384" step="512" class="w-full px-3 py-2 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-violet-600" />
                     </div>
@@ -346,9 +406,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { X, User, Sun, Moon, Monitor, ChevronRight, Check, Plug, Search, Loader2, Trash2, ExternalLink } from 'lucide-vue-next'
-import { getAvailableModels, getSettings, resetSettings, getProviders, configureProvider, deleteProvider, saveTavilyKey, getTavilyStatus } from '../api'
+import { getAvailableModels, getSettings, updateSettings, resetSettings, getProviders, configureProvider, deleteProvider, saveTavilyKey, getTavilyStatus, getKbConfig, setKbConfig } from '../api'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -356,9 +416,39 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'update:theme', 'update:defaultModel', 'update:fontSize'])
+
+const MODEL_TYPES = ['chat', 'embedding', 'vl', 'rerank', 'audio', 'image', 'coder']
+const MODEL_STORAGE_KEYS = {
+  chat: 'nianain_default_model',
+  embedding: 'nianain_retrieval_model',
+  vl: 'nianain_vl_model',
+  rerank: 'nianain_rerank_model',
+  audio: 'nianain_audio_model',
+  image: 'nianain_image_model',
+  coder: 'nianain_coder_model'
+}
+
 const availableModels = ref({})
+const modelsByType = reactive({ chat: {}, embedding: {}, vl: {}, rerank: {}, audio: {}, image: {}, coder: {} })
 const modelLoading = ref(true)
 const showDefaultModel = ref(false)
+
+const hasAnyModels = computed(() => {
+  for (const type of MODEL_TYPES) {
+    for (const models of Object.values(modelsByType[type])) {
+      if (models.length > 0) return true
+    }
+  }
+  return false
+})
+
+const modelTypesWithData = computed(() => {
+  return MODEL_TYPES.filter(t => {
+    const byProvider = modelsByType[t]
+    return byProvider && Object.values(byProvider).some(arr => arr.length > 0)
+  })
+})
+
 const showDisplay = ref(false)
 const showAdvanced = ref(false)
 const showRetrieval = ref(false)
@@ -372,12 +462,12 @@ const themeOptions = [
   { value: 'system', label: '跟随系统', icon: Monitor }
 ]
 
-// 从 localStorage 读取设置
+// settings from localStorage
 const theme = ref(localStorage.getItem('nianain_theme') || 'dark')
-const defaultModel = ref(localStorage.getItem('nianain_default_model') || '')
-const showMessageNav = ref(localStorage.getItem('nianain_show_message_nav') !== 'false') // 默认开启
-const suggestionsEnabled = ref(localStorage.getItem('nianain_suggestions') !== 'false') // 默认开启
+const showMessageNav = ref(localStorage.getItem('nianain_show_message_nav') !== 'false')
+const suggestionsEnabled = ref(localStorage.getItem('nianain_suggestions') !== 'false')
 const fontSize = ref(localStorage.getItem('nianain_font_size') || 'medium')
+const suggestionModel = ref('')
 
 const fontSizeOptions = [
   { value: 'small', label: '小', preview: '12px' },
@@ -385,7 +475,18 @@ const fontSizeOptions = [
   { value: 'large', label: '大', preview: '20px' }
 ]
 
-// 模型厂商管理
+// default model selections per type
+const modelSelections = reactive({
+  chat: localStorage.getItem(MODEL_STORAGE_KEYS.chat) || '',
+  embedding: localStorage.getItem(MODEL_STORAGE_KEYS.embedding) || '',
+  vl: localStorage.getItem(MODEL_STORAGE_KEYS.vl) || '',
+  rerank: localStorage.getItem(MODEL_STORAGE_KEYS.rerank) || '',
+  audio: localStorage.getItem(MODEL_STORAGE_KEYS.audio) || '',
+  image: localStorage.getItem(MODEL_STORAGE_KEYS.image) || '',
+  coder: localStorage.getItem(MODEL_STORAGE_KEYS.coder) || ''
+})
+
+// provider management
 const showProviders = ref(false)
 const providers = ref([])
 const providersLoading = ref(false)
@@ -395,59 +496,125 @@ const providerBaseUrl = ref('')
 const providerTesting = ref(false)
 const providerResult = ref(null)
 
-// Tavily 联网搜索
+// Tavily
 const showTavily = ref(false)
 const tavilyApiKey = ref('')
 const tavilyStatus = ref({ configured: false, connected: false })
 const tavilySaving = ref(false)
 const tavilyTesting = ref(false)
 
-// 高级设置
-const cfgRetrieval = reactive({ top_k: 5, rerank_top_k: 3, sparse_threshold: 0.92, sparse_weight: 0.3, dense_weight: 0.7 })
-const cfgModel = reactive({ default_model: 'qwen-max', temperature: 0.7, max_tokens: 8192 })
+// advanced settings
+const cfgRetrieval = reactive({ top_k: 5, rerank_top_k: 3, sparse_threshold: 0.92, sparse_weight: 0.3, dense_weight: 0.7, retrieval_mode: 'hybrid' })
+const cfgModel = reactive({ default_model: 'qwen-max', temperature: 0.7, top_p: 0.9, max_tokens: 8192 })
 const cfgCache = reactive({ redis_ttl: 3600 })
 const cfgFaq = reactive({ auto_add_threshold: 3, auto_add_window: 86400 })
 
-// 持久化主题
+// persist theme
 watch(theme, (val) => {
   localStorage.setItem('nianain_theme', val)
   emit('update:theme', val)
 })
 
-// 持久化默认模型
-watch(defaultModel, (val) => {
-  localStorage.setItem('nianain_default_model', val)
-  emit('update:defaultModel', val)
-  window.dispatchEvent(new CustomEvent('settings-changed', { detail: { defaultModel: val } }))
-})
+// watch all model selections, persist to localStorage and dispatch events
+for (const type of MODEL_TYPES) {
+  const key = MODEL_STORAGE_KEYS[type]
+  watch(() => modelSelections[type], (val) => {
+    localStorage.setItem(key, val || '')
+    if (type === 'chat') {
+      emit('update:defaultModel', val)
+      window.dispatchEvent(new CustomEvent('settings-changed', { detail: { defaultModel: val } }))
+    } else if (type === 'embedding') {
+      window.dispatchEvent(new CustomEvent('settings-changed', { detail: { embeddingModel: val } }))
+    }
+  })
+}
 
-// 持久化消息导航点设置
+// persist message nav
 watch(showMessageNav, (val) => {
   localStorage.setItem('nianain_show_message_nav', val)
   window.dispatchEvent(new CustomEvent('settings-changed', { detail: { showMessageNav: val } }))
 })
 
-// 持久化学习建议设置
+// persist suggestions
 watch(suggestionsEnabled, (val) => {
   localStorage.setItem('nianain_suggestions', val)
   window.dispatchEvent(new CustomEvent('settings-changed', { detail: { suggestionsEnabled: val } }))
 })
 
-// 持久化字体大小
+// persist suggestion model
+watch(suggestionModel, async (val) => {
+  if (val) {
+    try {
+      await setKbConfig({ suggestion_model: val })
+    } catch (e) {
+      console.error('保存学习建议模型失败:', e)
+    }
+  }
+})
+
+// persist font size
 watch(fontSize, (val) => {
   localStorage.setItem('nianain_font_size', val)
   emit('update:fontSize', val)
 })
 
-// modal 关闭时重置状态
-watch(() => props.visible, (val) => {
+// persist advanced settings
+let saveTimeout = null
+function debouncedSaveSettings() {
+  if (saveTimeout) clearTimeout(saveTimeout)
+  saveTimeout = setTimeout(async () => {
+    try {
+      await updateSettings({
+        retrieval: { ...cfgRetrieval },
+        model: { ...cfgModel },
+        cache: { ...cfgCache },
+        faq: { ...cfgFaq }
+      })
+    } catch (e) {
+      console.warn('保存设置失败:', e)
+    }
+  }, 500)
+}
+
+watch(cfgRetrieval, () => { debouncedSaveSettings() }, { deep: true })
+watch(cfgModel, () => { debouncedSaveSettings() }, { deep: true })
+watch(cfgCache, () => { debouncedSaveSettings() }, { deep: true })
+watch(cfgFaq, () => { debouncedSaveSettings() }, { deep: true })
+
+// load data when modal opens
+watch(() => props.visible, async (val) => {
   if (val) {
     loadModels()
+    loadAllModelTypes()
     loadCfg()
+    // 加载学习建议模型
+    try {
+      const kbConfig = await getKbConfig()
+      if (kbConfig.config && kbConfig.config.suggestion_model) {
+        suggestionModel.value = kbConfig.config.suggestion_model
+      }
+    } catch (e) {
+      console.error('加载知识库配置失败:', e)
+    }
   }
 })
 
-// 模型类型标签和颜色
+async function loadAllModelTypes() {
+  modelLoading.value = true
+  try {
+    const results = await Promise.allSettled(
+      MODEL_TYPES.map(t => getAvailableModels(t))
+    )
+    MODEL_TYPES.forEach((t, i) => {
+      const r = results[i]
+      modelsByType[t] = (r.status === 'fulfilled' && r.value?.models) ? r.value.models : {}
+    })
+  } finally {
+    modelLoading.value = false
+  }
+}
+
+// type labels and colors
 const typeLabels = { chat: '对话模型', embedding: '向量模型', vl: '多模态模型', rerank: '重排序模型', audio: '语音模型', image: '图片生成', coder: '编码模型' }
 const typeColors = { chat: 'bg-violet-500', embedding: 'bg-blue-500', vl: 'bg-amber-500', rerank: 'bg-emerald-500', audio: 'bg-pink-500', image: 'bg-cyan-500', coder: 'bg-orange-500' }
 const typeTextColors = { chat: 'text-violet-600 dark:text-violet-400', embedding: 'text-blue-600 dark:text-blue-400', vl: 'text-amber-600 dark:text-amber-400', rerank: 'text-emerald-600 dark:text-emerald-400', audio: 'text-pink-600 dark:text-pink-400', image: 'text-cyan-600 dark:text-cyan-400', coder: 'text-orange-600 dark:text-orange-400' }
@@ -463,29 +630,17 @@ function groupModelsByType(discovered) {
   return typeOrder.filter(t => groups[t]).map(t => groups[t])
 }
 
-// 将 availableModels (按厂商分组) 转为按类型分组
-function groupAvailableModelsByType(allModels) {
-  const discovered = []
-  for (const [provider, modelIds] of Object.entries(allModels || {})) {
-    for (const id of modelIds) {
-      // 推断类型：遍历所有模型 ID
-      let t = 'chat'
-      const mid = id.toLowerCase()
-      if (/embed|bge|e5|cohere|text-embedding|embedding/.test(mid)) t = 'embedding'
-      else if (/rerank|cross-encoder/.test(mid)) t = 'rerank'
-      else if (/-vl|vision|visual|multimodal|omni|-vllm/.test(mid)) t = 'vl'
-      else if (/whisper|tts|audio|speech/.test(mid)) t = 'audio'
-      else if (/dall-e|stable-diffusion|flux|midjourney|imagen|playground|sdxl|cogview/.test(mid)) t = 'image'
-      else if (/coder|code|deepseek-coder|starcoder|codellama|codegeex/.test(mid)) t = 'coder'
-      discovered.push({ id, type: t, provider })
+function filterLightweightModels(models) {
+  // 显示所有模型！！不做过滤，让用户自己选择
+  // 如果一定要过滤，只过滤掉特别大的模型
+  const heavyKeywords = ['reasoner', 'thinking', '70b', '122b', '180b', 'long']
+  return models.filter(m => {
+    const lower = m.toLowerCase()
+    for (const kw of heavyKeywords) {
+      if (lower.includes(kw)) return false
     }
-  }
-  const groups = {}
-  for (const m of discovered) {
-    if (!groups[m.type]) groups[m.type] = { type: m.type, models: [] }
-    groups[m.type].models.push({ id: m.id, provider: m.provider })
-  }
-  return typeOrder.filter(t => groups[t]).map(t => groups[t])
+    return true
+  })
 }
 
 function formatModelName(model) {
@@ -547,7 +702,7 @@ async function handleResetSettings() {
   } catch {}
 }
 
-// 模型厂商管理
+// provider management
 async function loadProviders() {
   providersLoading.value = true
   try {
@@ -580,6 +735,7 @@ async function handleConfigureProvider() {
     if (res.success) {
       await loadProviders()
       await loadModels()
+      await loadAllModelTypes()
       window.dispatchEvent(new CustomEvent('provider-configured'))
     }
   } catch (e) {
@@ -595,11 +751,12 @@ async function handleRemoveProvider(providerId) {
     await deleteProvider(providerId)
     await loadProviders()
     await loadModels()
+    await loadAllModelTypes()
     window.dispatchEvent(new CustomEvent('provider-configured'))
   } catch {}
 }
 
-// Tavily 联网搜索
+// Tavily
 async function loadTavilyStatus() {
   try {
     tavilyStatus.value = await getTavilyStatus()
@@ -613,7 +770,6 @@ async function handleSaveTavilyKey() {
   tavilySaving.value = true
   try {
     const res = await saveTavilyKey(tavilyApiKey.value)
-    // 直接用保存接口返回的状态，不再额外请求
     tavilyStatus.value = { configured: true, connected: res.connected ?? false }
     tavilyApiKey.value = ''
     window.dispatchEvent(new CustomEvent('tavily-status-changed'))
@@ -625,6 +781,7 @@ async function handleSaveTavilyKey() {
 
 onMounted(() => {
   loadModels()
+  loadAllModelTypes()
   loadTavilyStatus()
 })
 </script>
